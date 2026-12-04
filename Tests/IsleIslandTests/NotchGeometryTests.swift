@@ -45,4 +45,31 @@ final class NotchGeometryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(expanded.minX, screen.minX + 8)
         XCTAssertLessThanOrEqual(expanded.maxX, screen.maxX - 8)
     }
+
+    func testNotchClearanceAndHoverTriggerRect() {
+        let metrics = DisplayMetrics(
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            safeAreaTop: 37,
+            auxiliaryTopLeftWidth: 656,
+            auxiliaryTopRightWidth: 656
+        )
+        let placement = NotchGeometry.placement(for: metrics)
+        XCTAssertEqual(placement.centerClearWidth, 216)
+        XCTAssertEqual(placement.topClearHeight, 37)
+
+        let trigger = NotchGeometry.hoverTriggerRect(from: placement, extraHorizontal: 40, extraBottom: 10)
+        XCTAssertEqual(trigger.width, 280)
+        XCTAssertTrue(trigger.contains(CGPoint(x: 756, y: 970)))
+        XCTAssertTrue(trigger.contains(CGPoint(x: 630, y: 950)))
+
+        let panelFrame = NotchGeometry.expandedRect(
+            from: placement,
+            screenFrame: metrics.frame,
+            width: 604,
+            height: 317
+        )
+        let visible = NotchGeometry.visibleRect(inside: panelFrame, visibleSize: CGSize(width: 580, height: 303))
+        XCTAssertEqual(visible.maxY, panelFrame.maxY)
+        XCTAssertEqual(visible.midX, panelFrame.midX)
+    }
 }
