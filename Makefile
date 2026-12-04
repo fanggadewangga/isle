@@ -27,6 +27,7 @@ app: build
 	mkdir -p build/Isle.app/Contents/MacOS build/Isle.app/Contents/Resources
 	cp .build/release/Isle build/Isle.app/Contents/MacOS/Isle
 	cp Resources/Info.plist build/Isle.app/Contents/Info.plist
+	cp Resources/AppIcon.icns build/Isle.app/Contents/Resources/AppIcon.icns
 	codesign --force --deep --sign - --identifier dev.isle.macos build/Isle.app
 	@echo "Built build/Isle.app"
 

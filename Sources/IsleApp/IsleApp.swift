@@ -8,13 +8,16 @@ import SwiftUI
 private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
     private let registry = ModuleRegistry()
     private let bus = IslandEventBus()
+    private var hub: IsleHubState?
     private var panel: IslandPanel?
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        let hubState = IsleHubState(registry: registry, bus: bus)
+        hub = hubState
         setupMenuBar()
-        setupIslandPanel()
+        setupIslandPanel(hub: hubState)
     }
 
     private func setupMenuBar() {
@@ -25,7 +28,13 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         )
         let menu = NSMenu()
         menu.addItem(
-            NSMenuItem(title: "Toggle Isle", action: #selector(toggleIsland), keyEquivalent: "i")
+            NSMenuItem(title: "Expand / Collapse Isle", action: #selector(toggleIsland), keyEquivalent: "i")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Toggle Keep Awake", action: #selector(toggleKeepAwake), keyEquivalent: "k")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Color Picker", action: #selector(openColorPicker), keyEquivalent: "c")
         )
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Isle", action: #selector(quitApp), keyEquivalent: "q"))
@@ -33,7 +42,7 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
     }
 
-    private func setupIslandPanel() {
+    private func setupIslandPanel(hub: IsleHubState) {
         let screen = NSScreen.main ?? NSScreen.screens.first
         let metrics = DisplayMetrics(
             frame: screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900),
@@ -45,14 +54,12 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         let frame = NotchGeometry.expandedRect(
             from: placement,
             screenFrame: metrics.frame,
-            width: 440,
-            height: 180
+            width: 500,
+            height: 270
         )
 
         let island = IslandPanel(contentRect: frame)
-        let root = IslandRootView(bus: bus) { [weak self] in
-            self?.toggleIsland()
-        }
+        let root = IslandRootView(hub: hub)
         island.contentView = NSHostingView(rootView: root)
         island.orderFrontRegardless()
         panel = island
@@ -60,6 +67,14 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleIsland() {
         bus.setExpanded(bus.mode != .expanded)
+    }
+
+    @objc private func toggleKeepAwake() {
+        hub?.monitor.toggleKeepAwake()
+    }
+
+    @objc private func openColorPicker() {
+        hub?.monitor.pickColorToClipboard()
     }
 
     @objc private func quitApp() {
@@ -76,6 +91,26 @@ private func runSelfTest() -> Int32 {
     )
     guard cleaned == "https://github.com/fanggadewangga/isle?tab=readme#top" else {
         fputs("FAIL: CleanURL mismatch: \(cleaned)\n", stderr)
+        return 1
+    }
+
+    // End-to-end Rust SQLite clipboard FFI roundtrip
+    let tmpDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("isle-e2e-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let id = RustCoreBridge.clipboardUpsert(dataDir: tmpDir.path, text: cleaned, sourceApp: "SelfTest")
+    guard id > 0 else {
+        fputs("FAIL: clipboardUpsert returned \(id)\n", stderr)
+        return 1
+    }
+    let rows = RustCoreBridge.clipboardList(dataDir: tmpDir.path, query: "fanggadewangga", limit: 10)
+    guard rows.count == 1, rows[0].content == cleaned else {
+        fputs("FAIL: clipboardList mismatch\n", stderr)
+        return 1
+    }
+    let cleared = RustCoreBridge.clipboardClearAll(dataDir: tmpDir.path)
+    guard cleared == 1 else {
+        fputs("FAIL: clipboardClearAll mismatch\n", stderr)
         return 1
     }
 
@@ -104,7 +139,7 @@ private func runSelfTest() -> Int32 {
         return 1
     }
 
-    print("Isle E2E self-test PASSED (Rust FFI + NotchGeometry + EventBus)")
+    print("Isle E2E self-test PASSED (Rust FFI CleanURL + SQLite Clipboard + NotchGeometry + EventBus)")
     return 0
 }
 
