@@ -1,0 +1,17 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Swift / SPM / Xcode
+/.build
+/.swiftpm
+/build
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+
+# Artifacts / Local DB
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

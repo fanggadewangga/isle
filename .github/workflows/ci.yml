@@ -1,0 +1,21 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Rust lint & unit tests
+        run: make test-rust
+      - name: Build Rust staticlib & run Swift tests
+        run: make test-swift
+      - name: Run E2E regression suite
+        run: make test-e2e
