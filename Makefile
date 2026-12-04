@@ -5,7 +5,7 @@ RUST_LIB := $(RUST_LIB_DIR)/libisle_core.a
 SWIFT_FLAGS := -Xlinker -L$(CURDIR)/$(RUST_LIB_DIR) -Xlinker -lisle_core -Xlinker -lsqlite3
 
 rust-lib:
-	cargo build --release -p isle-core
+	MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release -p isle-core
 
 test-rust:
 	cargo fmt --check
