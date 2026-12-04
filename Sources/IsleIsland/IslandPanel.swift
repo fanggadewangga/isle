@@ -23,6 +23,62 @@ public enum IslandTab: String, CaseIterable, Identifiable {
     }
 }
 
+/// Authentic macOS notch silhouette with concave top ears that merge seamlessly into the display bezel.
+public struct NotchShape: Shape {
+    public var topCornerRadius: CGFloat
+    public var bottomCornerRadius: CGFloat
+
+    public init(topCornerRadius: CGFloat = 12, bottomCornerRadius: CGFloat = 24) {
+        self.topCornerRadius = topCornerRadius
+        self.bottomCornerRadius = bottomCornerRadius
+    }
+
+    public var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(topCornerRadius, bottomCornerRadius) }
+        set {
+            topCornerRadius = newValue.first
+            bottomCornerRadius = newValue.second
+        }
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        let tr = min(topCornerRadius, rect.height / 2, rect.width / 4)
+        let br = min(bottomCornerRadius, rect.height / 2, rect.width / 4)
+
+        var path = Path()
+        // Top-left outer ear
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        // Concave curve inward from top bezel into left vertical edge
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + tr, y: rect.minY + tr),
+            control: CGPoint(x: rect.minX + tr, y: rect.minY)
+        )
+        // Left vertical edge down to bottom-left corner
+        path.addLine(to: CGPoint(x: rect.minX + tr, y: rect.maxY - br))
+        // Bottom-left rounded corner
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + tr + br, y: rect.maxY),
+            control: CGPoint(x: rect.minX + tr, y: rect.maxY)
+        )
+        // Bottom edge
+        path.addLine(to: CGPoint(x: rect.maxX - tr - br, y: rect.maxY))
+        // Bottom-right rounded corner
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - tr, y: rect.maxY - br),
+            control: CGPoint(x: rect.maxX - tr, y: rect.maxY)
+        )
+        // Right vertical edge up to top-right ear
+        path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY + tr))
+        // Concave curve outward into top bezel
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX, y: rect.minY),
+            control: CGPoint(x: rect.maxX - tr, y: rect.minY)
+        )
+        path.closeSubpath()
+        return path
+    }
+}
+
 /// Borderless, non-activating NSPanel anchored at the MacBook notch (or top floating pill).
 @MainActor
 public final class IslandPanel: NSPanel {
@@ -49,6 +105,8 @@ public final class IslandPanel: NSPanel {
 
 @MainActor
 public final class IsleHubState: ObservableObject {
+    public static let expandedWidth: CGFloat = 580
+
     public let registry: ModuleRegistry
     public let bus: IslandEventBus
     public let nowPlaying: NowPlayingModule
@@ -58,10 +116,22 @@ public final class IsleHubState: ObservableObject {
     public let monitor: SystemMonitorModule
 
     @Published public var activeTab: IslandTab = .media
+    @Published public var placement: IslandPlacement
+    @Published public var isPinned: Bool = false
+    @Published public var isDropTargeted: Bool = false
+    @Published public var isEditingSearch: Bool = false
 
-    public init(registry: ModuleRegistry, bus: IslandEventBus) {
+    public init(
+        registry: ModuleRegistry,
+        bus: IslandEventBus,
+        placement: IslandPlacement = IslandPlacement(
+            hasPhysicalNotch: false,
+            notchRect: CGRect(x: 0, y: 0, width: 210, height: 32)
+        )
+    ) {
         self.registry = registry
         self.bus = bus
+        self.placement = placement
         self.nowPlaying = NowPlayingModule(bus: bus)
         self.fileShelf = FileShelfModule()
         self.clipboard = ClipboardModule()
@@ -74,12 +144,46 @@ public final class IsleHubState: ObservableObject {
         registry.register(cleaner)
         registry.register(monitor)
 
-        // Enable default core modules on launch
         registry.setEnabled(true, for: nowPlaying.id)
         registry.setEnabled(true, for: fileShelf.id)
         registry.setEnabled(true, for: clipboard.id)
         registry.setEnabled(true, for: cleaner.id)
         registry.setEnabled(true, for: monitor.id)
+    }
+
+    /// Exact visible SwiftUI size for the current mode, accounting for hardware notch dimensions.
+    public var currentPanelSize: CGSize {
+        let notchH = max(placement.topClearHeight, 34)
+        switch bus.mode {
+        case .collapsed:
+            if placement.hasPhysicalNotch {
+                return CGSize(width: placement.centerClearWidth + 104, height: notchH)
+            }
+            return CGSize(width: 224, height: 34)
+
+        case .compact:
+            if placement.hasPhysicalNotch {
+                return CGSize(width: placement.centerClearWidth + 216, height: notchH)
+            }
+            return CGSize(width: 310, height: 36)
+
+        case .hud:
+            if placement.hasPhysicalNotch {
+                return CGSize(width: max(320, placement.centerClearWidth + 120), height: notchH + 40)
+            }
+            return CGSize(width: 300, height: 44)
+
+        case .expanded:
+            let height: CGFloat = placement.hasPhysicalNotch ? (notchH + 266) : 284
+            return CGSize(width: Self.expandedWidth, height: height)
+        }
+    }
+
+    /// Maximum panel host window size needed to house all animated states without AppKit frame jitter.
+    public var maxHostWindowSize: CGSize {
+        let notchH = max(placement.topClearHeight, 34)
+        let maxH: CGFloat = placement.hasPhysicalNotch ? (notchH + 280) : 298
+        return CGSize(width: Self.expandedWidth + 24, height: maxH)
     }
 }
 
@@ -92,7 +196,7 @@ public struct IslandRootView: View {
     @ObservedObject private var cleaner: CleanerModule
     @ObservedObject private var monitor: SystemMonitorModule
 
-    @State private var isDropTargeted = false
+    @FocusState private var searchFieldFocused: Bool
 
     public init(hub: IsleHubState) {
         self.hub = hub
@@ -105,47 +209,81 @@ public struct IslandRootView: View {
     }
 
     public var body: some View {
+        let size = hub.currentPanelSize
+        let isNotched = hub.placement.hasPhysicalNotch
+        let earInset: CGFloat = isNotched ? topEarRadius : 0
+
         VStack(spacing: 0) {
-            ZStack {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(Color.black.opacity(0.95))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .stroke(
-                                isDropTargeted ? Color.cyan : Color.white.opacity(0.14),
-                                lineWidth: isDropTargeted ? 1.5 : 0.75
-                            )
-                    )
-                    .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+            ZStack(alignment: .top) {
+                islandBackground(isNotched: isNotched)
 
                 content
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, earInset + 12)
+                    .padding(.bottom, bus.mode == .expanded ? 14 : 0)
             }
-            .frame(width: panelSize.width, height: panelSize.height)
+            .frame(width: size.width, height: size.height, alignment: .top)
             .contentShape(Rectangle())
-            .onDrop(of: [UTType.fileURL], isTargeted: $isDropTargeted) { providers in
+            .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { providers in
                 handleFileDrop(providers)
             }
-            .animation(.spring(response: 0.30, dampingFraction: 0.78), value: bus.mode)
+            .animation(.spring(response: 0.30, dampingFraction: 0.80), value: bus.mode)
+            .animation(.spring(response: 0.26, dampingFraction: 0.82), value: hub.activeTab)
+
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private var cornerRadius: CGFloat {
-        switch bus.mode {
-        case .expanded: return 22
-        default: return 16
+        .onChange(of: searchFieldFocused) { _, focused in
+            hub.isEditingSearch = focused
         }
     }
 
-    private var panelSize: CGSize {
+    private var topEarRadius: CGFloat {
+        bus.mode == .expanded ? 14 : 9
+    }
+
+    private var bottomCornerRadius: CGFloat {
         switch bus.mode {
-        case .collapsed: return CGSize(width: 210, height: 32)
-        case .compact: return CGSize(width: 290, height: 34)
-        case .hud: return CGSize(width: 280, height: 42)
-        case .expanded: return CGSize(width: 480, height: 248)
+        case .expanded: return 26
+        case .hud: return 18
+        default: return 15
+        }
+    }
+
+    @ViewBuilder
+    private func islandBackground(isNotched: Bool) -> some View {
+        if isNotched {
+            let shape = NotchShape(
+                topCornerRadius: topEarRadius,
+                bottomCornerRadius: bottomCornerRadius
+            )
+            shape
+                .fill(Color.black)
+                .overlay(
+                    shape.stroke(
+                        hub.isDropTargeted
+                            ? Color.cyan.opacity(0.95)
+                            : Color.white.opacity(bus.mode == .expanded ? 0.13 : 0.08),
+                        lineWidth: hub.isDropTargeted ? 1.6 : 0.8
+                    )
+                )
+                .shadow(
+                    color: .black.opacity(bus.mode == .expanded ? 0.55 : 0.25),
+                    radius: bus.mode == .expanded ? 22 : 8,
+                    y: bus.mode == .expanded ? 8 : 3
+                )
+        } else {
+            let shape = RoundedRectangle(cornerRadius: bottomCornerRadius, style: .continuous)
+            shape
+                .fill(Color.black.opacity(0.96))
+                .overlay(
+                    shape.stroke(
+                        hub.isDropTargeted
+                            ? Color.cyan.opacity(0.95)
+                            : Color.white.opacity(0.14),
+                        lineWidth: hub.isDropTargeted ? 1.6 : 0.8
+                    )
+                )
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
         }
     }
 
@@ -153,91 +291,260 @@ public struct IslandRootView: View {
     private var content: some View {
         switch bus.mode {
         case .collapsed:
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(monitor.keepAwakeActive ? Color.orange : Color.cyan)
-                    .frame(width: 6, height: 6)
-                Text("Isle")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                Spacer()
-                Text("\(monitor.batteryPercent)%")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.65))
-            }
-            .onTapGesture { bus.setExpanded(true) }
-
+            collapsedView
         case let .compact(label):
-            HStack(spacing: 8) {
-                Image(systemName: "waveform")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.cyan)
-                Text(label)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Spacer()
-                Text("\(monitor.batteryPercent)%")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-            .onTapGesture { bus.setExpanded(true) }
-
+            compactView(label: label)
         case let .hud(title, level):
-            HStack(spacing: 10) {
-                Image(systemName: "speaker.wave.2.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.cyan)
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 82, alignment: .leading)
-                ProgressView(value: level)
-                    .tint(.cyan)
-            }
-
+            hudView(title: title, level: level)
         case .expanded:
-            VStack(spacing: 10) {
-                headerTabs
-                Divider().background(Color.white.opacity(0.12))
-                tabBody
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
+            expandedView
         }
     }
 
-    private var headerTabs: some View {
-        HStack(spacing: 6) {
+    // MARK: - Collapsed & Compact (Notch-Safe Split-Wing Layout)
+
+    private var collapsedView: some View {
+        let barHeight = max(hub.placement.topClearHeight, 34)
+        return HStack(spacing: 0) {
+            // Left Wing
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(monitor.keepAwakeActive ? Color.orange : Color.cyan)
+                    .frame(width: 6, height: 6)
+                    .shadow(color: (monitor.keepAwakeActive ? Color.orange : Color.cyan).opacity(0.8), radius: 3)
+                if !hub.placement.hasPhysicalNotch {
+                    Text("Isle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.92))
+                } else {
+                    Image(systemName: nowPlaying.isPlaying ? "music.note" : "sparkles")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Center Dead-Zone (Hardware Notch Clearance)
+            if hub.placement.hasPhysicalNotch {
+                Spacer().frame(width: hub.placement.centerClearWidth)
+            }
+
+            // Right Wing
+            HStack(spacing: 3) {
+                if monitor.isCharging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(.green)
+                }
+                Text("\(monitor.batteryPercent)%")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.78))
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(height: barHeight)
+        .onTapGesture { bus.setExpanded(true) }
+    }
+
+    private func compactView(label: String) -> some View {
+        let barHeight = max(hub.placement.topClearHeight, 36)
+        return HStack(spacing: 0) {
+            // Left Wing: Active Indicator + Source
+            HStack(spacing: 6) {
+                Image(systemName: "waveform")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.cyan)
+                Text(nowPlaying.sourceApp.isEmpty ? "Playing" : nowPlaying.sourceApp)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            // Center Dead-Zone (Hardware Notch Clearance)
+            if hub.placement.hasPhysicalNotch {
+                Spacer().frame(width: hub.placement.centerClearWidth)
+            }
+
+            // Right Wing: Track Title
+            Text(label)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.88))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(height: barHeight)
+        .onTapGesture { bus.setExpanded(true) }
+    }
+
+    private func hudView(title: String, level: Double) -> some View {
+        VStack(spacing: 0) {
+            if hub.placement.hasPhysicalNotch {
+                Spacer().frame(height: hub.placement.topClearHeight + 4)
+            }
+            HStack(spacing: 10) {
+                Image(systemName: title.lowercased().contains("copied") ? "checkmark.circle.fill" : "speaker.wave.2.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.cyan)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.16))
+                        Capsule()
+                            .fill(LinearGradient(colors: [.cyan, .blue], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: max(6, geo.size.width * CGFloat(min(max(level, 0), 1))))
+                    }
+                }
+                .frame(width: 110, height: 6)
+            }
+            .padding(.vertical, 6)
+        }
+    }
+
+    // MARK: - Expanded Drawer (Vorssaint-Style Split Top Bar + Body Below Notch)
+
+    private var expandedView: some View {
+        let topBarHeight = max(hub.placement.topClearHeight, 34)
+        return VStack(spacing: 10) {
+            // Row 1: Notch-Split Header (Left Wing | Hardware Notch Space | Right Wing)
+            HStack(spacing: 0) {
+                // Left Wing: Brand & Active Badges
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: monitor.keepAwakeActive ? [.orange, .yellow] : [.cyan, .blue],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 8, height: 8)
+                    Text("Isle")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    if monitor.keepAwakeActive {
+                        badgePill(text: "Awake", color: .orange)
+                    } else if nowPlaying.isPlaying {
+                        badgePill(text: "Live", color: .cyan)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                // Center Hardware Notch Clearance (100% Empty)
+                if hub.placement.hasPhysicalNotch {
+                    Spacer().frame(width: hub.placement.centerClearWidth)
+                }
+
+                // Right Wing: Live Telemetry + Pin + Collapse
+                HStack(spacing: 8) {
+                    HStack(spacing: 3) {
+                        Image(systemName: monitor.isCharging ? "battery.100.bolt" : "battery.75")
+                            .font(.system(size: 10))
+                            .foregroundStyle(monitor.isCharging ? .green : .white.opacity(0.7))
+                        Text("\(monitor.batteryPercent)%")
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.78))
+                    }
+
+                    Button {
+                        hub.isPinned.toggle()
+                    } label: {
+                        Image(systemName: hub.isPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(hub.isPinned ? .orange : .white.opacity(0.55))
+                            .frame(width: 22, height: 22)
+                            .background(
+                                hub.isPinned ? Color.orange.opacity(0.18) : Color.white.opacity(0.08),
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(hub.isPinned ? "Unpin Isle (auto-hide on mouse leave)" : "Pin Isle open")
+
+                    Button {
+                        hub.isPinned = false
+                        bus.setExpanded(false)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .frame(width: 22, height: 22)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Collapse Isle (Esc)")
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .frame(height: topBarHeight)
+
+            // Row 2: Segmented 5-Tab Bar (100% below the hardware notch!)
+            segmentedTabBar
+
+            // Row 3: Rich Tab Content
+            tabBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private var segmentedTabBar: some View {
+        HStack(spacing: 4) {
             ForEach(IslandTab.allCases) { tab in
                 let active = hub.activeTab == tab
                 Button {
                     hub.activeTab = tab
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: tab.icon).font(.system(size: 10))
-                        Text(tab.rawValue).font(.system(size: 11, weight: .medium))
+                    HStack(spacing: 5) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(tab.rawValue)
+                            .font(.system(size: 11, weight: active ? .semibold : .medium))
+                        if tab == .shelf, !fileShelf.stagedFiles.isEmpty {
+                            countBadge(fileShelf.stagedFiles.count, active: active)
+                        } else if tab == .clipboard, !clipboard.records.isEmpty {
+                            countBadge(min(clipboard.records.count, 99), active: active)
+                        }
                     }
-                    .foregroundStyle(active ? .black : .white.opacity(0.8))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .foregroundStyle(active ? .black : .white.opacity(0.75))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
                     .background(
-                        active ? Color.white : Color.white.opacity(0.1),
-                        in: Capsule()
+                        active ? Color.white : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
                 }
                 .buttonStyle(.plain)
             }
-            Spacer()
-            Button {
-                bus.setExpanded(false)
-            } label: {
-                Image(systemName: "chevron.up.circle.fill")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-            .buttonStyle(.plain)
-            .help("Collapse Isle")
         }
+        .padding(3)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
+        )
+    }
+
+    private func badgePill(text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.18), in: Capsule())
+    }
+
+    private func countBadge(_ count: Int, active: Bool) -> some View {
+        Text("\(count)")
+            .font(.system(size: 9, weight: .bold, design: .monospaced))
+            .foregroundStyle(active ? .white : .cyan)
+            .padding(.horizontal, 4.5)
+            .padding(.vertical, 1)
+            .background(active ? Color.black.opacity(0.75) : Color.cyan.opacity(0.2), in: Capsule())
     }
 
     @ViewBuilder
@@ -256,147 +563,292 @@ public struct IslandRootView: View {
         }
     }
 
+    // MARK: - Media Tab
+
     private var mediaTabView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(LinearGradient(colors: [.cyan, .blue], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 48, height: 48)
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: nowPlaying.isPlaying
+                                ? [Color.cyan, Color.blue, Color.indigo]
+                                : [Color.white.opacity(0.14), Color.white.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 58, height: 58)
                     .overlay(
-                        Image(systemName: "music.note")
-                            .font(.system(size: 20, weight: .semibold))
+                        Image(systemName: nowPlaying.isPlaying ? "waveform" : "music.note")
+                            .font(.system(size: 22, weight: .semibold))
                             .foregroundStyle(.white)
                     )
-                VStack(alignment: .leading, spacing: 2) {
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.white.opacity(0.16), lineWidth: 0.75)
+                    )
+
+                VStack(alignment: .leading, spacing: 4) {
                     Text(nowPlaying.trackTitle.isEmpty ? "Nothing Playing" : nowPlaying.trackTitle)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text(nowPlaying.artist.isEmpty ? "Open Spotify or Apple Music" : "\(nowPlaying.artist) • \(nowPlaying.sourceApp)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.6))
+                    Text(nowPlaying.artist.isEmpty ? "Play Spotify or Apple Music to control here" : nowPlaying.artist)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.62))
                         .lineLimit(1)
+                    if !nowPlaying.sourceApp.isEmpty {
+                        badgePill(text: nowPlaying.sourceApp, color: .cyan)
+                    }
                 }
                 Spacer()
+
                 HStack(spacing: 10) {
-                    Button { nowPlaying.previousTrack() } label: {
-                        Image(systemName: "backward.fill").foregroundStyle(.white)
-                    }.buttonStyle(.plain)
-                    Button { nowPlaying.playPause() } label: {
-                        Image(systemName: nowPlaying.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(.white)
-                    }.buttonStyle(.plain)
-                    Button { nowPlaying.nextTrack() } label: {
-                        Image(systemName: "forward.fill").foregroundStyle(.white)
-                    }.buttonStyle(.plain)
+                    mediaControlButton(icon: "backward.fill", size: 13, filled: false) {
+                        nowPlaying.previousTrack()
+                    }
+                    mediaControlButton(icon: nowPlaying.isPlaying ? "pause.fill" : "play.fill", size: 15, filled: true) {
+                        nowPlaying.playPause()
+                    }
+                    mediaControlButton(icon: "forward.fill", size: 13, filled: false) {
+                        nowPlaying.nextTrack()
+                    }
                 }
             }
+            .padding(12)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
+            )
 
-            HStack(spacing: 8) {
-                Image(systemName: "speaker.fill").font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
+            // Volume Control Bar
+            HStack(spacing: 10) {
+                Image(systemName: "speaker.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.55))
                 Slider(value: Binding(
                     get: { nowPlaying.volumeLevel },
                     set: { nowPlaying.setSystemVolume($0) }
                 ), in: 0...1)
                 .tint(.cyan)
-                Image(systemName: "speaker.wave.3.fill").font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
+                Image(systemName: "speaker.wave.3.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.75))
+                Text("\(Int(nowPlaying.volumeLevel * 100))%")
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 34, alignment: .trailing)
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
+    private func mediaControlButton(icon: String, size: CGFloat, filled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: size, weight: .bold))
+                .foregroundStyle(filled ? .black : .white.opacity(0.88))
+                .frame(width: filled ? 36 : 30, height: filled ? 36 : 30)
+                .background(filled ? Color.white : Color.white.opacity(0.1), in: Circle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Shelf & AirDrop Tab
+
     private var shelfTabView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if fileShelf.stagedFiles.isEmpty {
-                VStack(spacing: 4) {
-                    Image(systemName: "tray.and.arrow.down")
-                        .font(.system(size: 20))
-                        .foregroundStyle(.cyan.opacity(0.85))
-                    Text("Drag & drop files onto the Isle notch")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
-                    Text("Park files temporarily or share immediately via AirDrop")
+                VStack(spacing: 6) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(
+                            LinearGradient(colors: [.cyan, .blue], startPoint: .top, endPoint: .bottom)
+                        )
+                    Text("Drop files anywhere onto the Isle notch")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                    Text("Stage files temporarily across Spaces or send in 1 click via AirDrop")
                         .font(.system(size: 10.5))
                         .foregroundStyle(.white.opacity(0.5))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(
+                            hub.isDropTargeted ? Color.cyan : Color.white.opacity(0.14),
+                            style: StrokeStyle(lineWidth: 1.2, dash: [6, 4])
+                        )
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(hub.isDropTargeted ? Color.cyan.opacity(0.12) : Color.white.opacity(0.03))
+                        )
+                )
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(fileShelf.stagedFiles, id: \.self) { url in
-                            HStack(spacing: 6) {
-                                Image(systemName: "doc.fill").foregroundStyle(.cyan)
+                            HStack(spacing: 7) {
+                                Image(systemName: "doc.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.cyan)
                                 Text(url.lastPathComponent)
-                                    .font(.system(size: 11))
+                                    .font(.system(size: 11.5, weight: .medium))
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
                                 Button { fileShelf.remove(url) } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.white.opacity(0.5))
-                                }.buttonStyle(.plain)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.white.opacity(0.45))
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(Color.white.opacity(0.1), lineWidth: 0.75)
+                            )
                         }
                     }
                 }
-                HStack {
-                    Button("Send via AirDrop") { fileShelf.sendViaAirDrop() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.cyan)
-                        .controlSize(.small)
-                    Button("Clear Shelf") { fileShelf.clear() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    Button {
+                        fileShelf.sendViaAirDrop()
+                    } label: {
+                        Label("Send via AirDrop (\(fileShelf.stagedFiles.count))", systemImage: "airplayaudio")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.cyan, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        fileShelf.clear()
+                    } label: {
+                        Text("Clear Shelf")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color.white.opacity(0.1), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
+    // MARK: - Clipboard + CleanURL Tab
+
     private var clipboardTabView: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 8) {
             HStack(spacing: 8) {
-                TextField("Search clipboard (Rust FTS5)...", text: $clipboard.searchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.small)
-                Toggle("Clean URL", isOn: $clipboard.cleanURLEnabled)
-                    .toggleStyle(.checkbox)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.8))
-                Button("Clear") { clipboard.clearAll() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.45))
+                    TextField("Search clipboard (Rust FTS5)...", text: $clipboard.searchQuery)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white)
+                        .focused($searchFieldFocused)
+                    if !clipboard.searchQuery.isEmpty {
+                        Button {
+                            clipboard.searchQuery = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                Button {
+                    clipboard.cleanURLEnabled.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: clipboard.cleanURLEnabled ? "link.badge.plus" : "link")
+                            .font(.system(size: 10))
+                        Text("CleanURL")
+                            .font(.system(size: 10.5, weight: .semibold))
+                    }
+                    .foregroundStyle(clipboard.cleanURLEnabled ? .black : .white.opacity(0.7))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        clipboard.cleanURLEnabled ? Color.cyan : Color.white.opacity(0.09),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    clipboard.clearAll()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .padding(6.5)
+                        .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Clear clipboard history")
             }
+
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: 5) {
                     if clipboard.records.isEmpty {
-                        Text("Copy text anywhere — Isle tracks history locally & strips tracking URLs.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.5))
-                            .padding(.top, 18)
+                        VStack(spacing: 4) {
+                            Text("No clipboard items yet")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.7))
+                            Text("Copy text anywhere — Isle indexes locally in Rust SQLite & strips UTM trackers.")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.45))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 26)
                     } else {
                         ForEach(clipboard.records) { rec in
                             Button {
                                 clipboard.copyToClipboard(rec)
-                                bus.showHUD(title: "Copied", level: 1.0, durationNanoseconds: 900_000_000)
+                                bus.showHUD(title: "Copied to Clipboard", level: 1.0, durationNanoseconds: 950_000_000)
                             } label: {
-                                HStack {
-                                    Text(rec.content)
+                                HStack(spacing: 8) {
+                                    Text(rec.content.replacingOccurrences(of: "\n", with: " "))
                                         .font(.system(size: 11.5))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(.white.opacity(0.92))
                                         .lineLimit(1)
                                     Spacer()
                                     if let app = rec.sourceApp {
                                         Text(app)
-                                            .font(.system(size: 9.5))
-                                            .foregroundStyle(.white.opacity(0.45))
+                                            .font(.system(size: 9.5, weight: .medium))
+                                            .foregroundStyle(.cyan.opacity(0.85))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.cyan.opacity(0.12), in: Capsule())
                                     }
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(Color.white.opacity(0.06), lineWidth: 0.75)
+                                )
                             }
                             .buttonStyle(.plain)
                         }
@@ -406,11 +858,13 @@ public struct IslandRootView: View {
         }
     }
 
+    // MARK: - Safe Cleaner Tab
+
     private var cleanerTabView: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Picker("App", selection: $cleaner.selectedApp) {
-                    Text("Select an app...").tag(Optional<InstalledAppEntry>.none)
+                    Text("Select an app to scan...").tag(Optional<InstalledAppEntry>.none)
                     ForEach(cleaner.installedApps) { app in
                         Text(app.name).tag(Optional(app))
                     }
@@ -418,17 +872,34 @@ public struct IslandRootView: View {
                 .labelsHidden()
                 .controlSize(.small)
 
-                Button("Scan") { cleaner.scanSelectedApp() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.cyan)
-                    .controlSize(.small)
-                    .disabled(cleaner.selectedApp == nil)
+                Button {
+                    cleaner.scanSelectedApp()
+                } label: {
+                    Label("Scan", systemImage: "magnifyingglass")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            cleaner.selectedApp == nil ? Color.white.opacity(0.25) : Color.cyan,
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(cleaner.selectedApp == nil)
 
                 if !cleaner.candidates.isEmpty {
-                    Button("Trash All") { cleaner.moveAllCandidatesToTrash() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                        .controlSize(.small)
+                    Button {
+                        cleaner.moveAllCandidatesToTrash()
+                    } label: {
+                        Label("Trash All", systemImage: "trash.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(Color.red.opacity(0.88), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -439,72 +910,139 @@ public struct IslandRootView: View {
             }
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
+                LazyVStack(alignment: .leading, spacing: 5) {
                     ForEach(cleaner.candidates) { item in
-                        HStack {
+                        HStack(spacing: 8) {
                             Text(item.category)
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 9.5, weight: .bold))
                                 .foregroundStyle(.cyan)
-                                .frame(width: 96, alignment: .leading)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.cyan.opacity(0.14), in: Capsule())
                             Text(URL(fileURLWithPath: item.path).lastPathComponent)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.white.opacity(0.9))
                                 .lineLimit(1)
                             Spacer()
                             Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file))
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.55))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.65))
                         }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
         }
     }
 
+    // MARK: - System Monitor Tab
+
     private var systemTabView: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let memRatio = monitor.memoryTotalGB > 0 ? min(monitor.memoryUsedGB / monitor.memoryTotalGB, 1.0) : 0
+        let cpuRatio = min(monitor.loadAverage1m / Double(max(ProcessInfo.processInfo.processorCount, 1)), 1.0)
+
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
-                statBox(title: "Battery", value: "\(monitor.batteryPercent)%", subtitle: monitor.isCharging ? "Charging" : "On Battery")
-                statBox(title: "Memory", value: String(format: "%.1f GB", monitor.memoryUsedGB), subtitle: String(format: "of %.0f GB", monitor.memoryTotalGB))
-                statBox(title: "CPU Load", value: String(format: "%.2f", monitor.loadAverage1m), subtitle: "1m avg")
+                statBox(
+                    title: "Battery",
+                    value: "\(monitor.batteryPercent)%",
+                    subtitle: monitor.isCharging ? "Charging" : "On Battery",
+                    progress: Double(monitor.batteryPercent) / 100.0,
+                    accent: monitor.isCharging ? .green : .cyan
+                )
+                statBox(
+                    title: "Memory",
+                    value: String(format: "%.1f GB", monitor.memoryUsedGB),
+                    subtitle: String(format: "of %.0f GB", monitor.memoryTotalGB),
+                    progress: memRatio,
+                    accent: memRatio > 0.85 ? .orange : .blue
+                )
+                statBox(
+                    title: "CPU Load",
+                    value: String(format: "%.2f", monitor.loadAverage1m),
+                    subtitle: "\(ProcessInfo.processInfo.processorCount) cores • 1m",
+                    progress: cpuRatio,
+                    accent: cpuRatio > 0.8 ? .red : .purple
+                )
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Button {
                     monitor.toggleKeepAwake()
                 } label: {
-                    Label(
-                        monitor.keepAwakeActive ? "Keep Awake: ON" : "Keep Awake: OFF",
-                        systemImage: monitor.keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer"
+                    HStack(spacing: 6) {
+                        Image(systemName: monitor.keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                        Text(monitor.keepAwakeActive ? "Keep Awake: ON" : "Keep Awake: OFF")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(monitor.keepAwakeActive ? .black : .white.opacity(0.88))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        monitor.keepAwakeActive ? Color.orange : Color.white.opacity(0.09),
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                     )
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(monitor.keepAwakeActive ? .orange : .gray.opacity(0.4))
-                .controlSize(.small)
+                .buttonStyle(.plain)
 
                 Button {
                     monitor.pickColorToClipboard()
                 } label: {
-                    Label(
-                        monitor.lastPickedHex ?? "Color Picker",
-                        systemImage: "eyedropper"
+                    HStack(spacing: 6) {
+                        Image(systemName: "eyedropper")
+                        Text(monitor.lastPickedHex ?? "Color Picker")
+                            .font(.system(size: 11.5, weight: .semibold, design: monitor.lastPickedHex == nil ? .default : .monospaced))
+                    }
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(Color.white.opacity(0.1), lineWidth: 0.75)
                     )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.plain)
             }
         }
     }
 
-    private func statBox(title: String, value: String, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.system(size: 10)).foregroundStyle(.white.opacity(0.55))
-            Text(value).font(.system(size: 14, weight: .bold, design: .monospaced)).foregroundStyle(.white)
-            Text(subtitle).font(.system(size: 9.5)).foregroundStyle(.cyan.opacity(0.85))
+    private func statBox(
+        title: String,
+        value: String,
+        subtitle: String,
+        progress: Double,
+        accent: Color
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.55))
+            Text(value)
+                .font(.system(size: 16, weight: .bold, design: .monospaced))
+                .foregroundStyle(.white)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: max(4, geo.size.width * CGFloat(min(max(progress, 0), 1))))
+                }
+            }
+            .frame(height: 4)
+            Text(subtitle)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(accent.opacity(0.9))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(10)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
+        )
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {

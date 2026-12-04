@@ -10,14 +10,34 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
     private let bus = IslandEventBus()
     private var hub: IsleHubState?
     private var panel: IslandPanel?
+    private var hoverController: IslandHoverController?
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        let hubState = IsleHubState(registry: registry, bus: bus)
+        let (_, placement) = currentDisplayPlacement()
+        let hubState = IsleHubState(registry: registry, bus: bus, placement: placement)
         hub = hubState
         setupMenuBar()
         setupIslandPanel(hub: hubState)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScreenChange),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+    }
+
+    private func currentDisplayPlacement() -> (DisplayMetrics, IslandPlacement) {
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        let metrics = DisplayMetrics(
+            frame: screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900),
+            safeAreaTop: screen?.safeAreaInsets.top ?? 0,
+            auxiliaryTopLeftWidth: screen?.auxiliaryTopLeftArea?.width ?? 0,
+            auxiliaryTopRightWidth: screen?.auxiliaryTopRightArea?.width ?? 0
+        )
+        return (metrics, NotchGeometry.placement(for: metrics))
     }
 
     private func setupMenuBar() {
@@ -43,19 +63,14 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func setupIslandPanel(hub: IsleHubState) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let metrics = DisplayMetrics(
-            frame: screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900),
-            safeAreaTop: screen?.safeAreaInsets.top ?? 0,
-            auxiliaryTopLeftWidth: screen?.auxiliaryTopLeftArea?.width ?? 0,
-            auxiliaryTopRightWidth: screen?.auxiliaryTopRightArea?.width ?? 0
-        )
-        let placement = NotchGeometry.placement(for: metrics)
+        let (metrics, placement) = currentDisplayPlacement()
+        hub.placement = placement
+        let hostSize = hub.maxHostWindowSize
         let frame = NotchGeometry.expandedRect(
             from: placement,
             screenFrame: metrics.frame,
-            width: 500,
-            height: 270
+            width: hostSize.width,
+            height: hostSize.height
         )
 
         let island = IslandPanel(contentRect: frame)
@@ -63,10 +78,30 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         island.contentView = NSHostingView(rootView: root)
         island.orderFrontRegardless()
         panel = island
+
+        let hover = IslandHoverController(panel: island, hub: hub)
+        hover.start()
+        hoverController = hover
+    }
+
+    @objc private func handleScreenChange() {
+        guard let hub, let panel else { return }
+        let (metrics, placement) = currentDisplayPlacement()
+        hub.placement = placement
+        let hostSize = hub.maxHostWindowSize
+        let frame = NotchGeometry.expandedRect(
+            from: placement,
+            screenFrame: metrics.frame,
+            width: hostSize.width,
+            height: hostSize.height
+        )
+        panel.setFrame(frame, display: true)
     }
 
     @objc private func toggleIsland() {
-        bus.setExpanded(bus.mode != .expanded)
+        let next = bus.mode != .expanded
+        hub?.isPinned = next
+        bus.setExpanded(next)
     }
 
     @objc private func toggleKeepAwake() {
@@ -78,6 +113,7 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func quitApp() {
+        hoverController?.stop()
         registry.stopAll()
         NSApp.terminate(nil)
     }
