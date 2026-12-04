@@ -111,7 +111,7 @@ public final class IslandPanel: NSPanel {
 
 @MainActor
 public final class IsleHubState: ObservableObject {
-    public static let expandedWidth: CGFloat = 580
+    public static let expandedWidth: CGFloat = 612
 
     public let registry: ModuleRegistry
     public let bus: IslandEventBus
@@ -164,24 +164,24 @@ public final class IsleHubState: ObservableObject {
         switch bus.mode {
         case .collapsed:
             if placement.hasPhysicalNotch {
-                return CGSize(width: placement.centerClearWidth + 104, height: notchH)
+                return CGSize(width: placement.centerClearWidth + 108, height: notchH)
             }
-            return CGSize(width: 224, height: 34)
+            return CGSize(width: 228, height: 34)
 
         case .compact:
             if placement.hasPhysicalNotch {
-                return CGSize(width: placement.centerClearWidth + 216, height: notchH)
+                return CGSize(width: placement.centerClearWidth + 228, height: notchH)
             }
-            return CGSize(width: 310, height: 36)
+            return CGSize(width: 316, height: 36)
 
         case .hud:
             if placement.hasPhysicalNotch {
-                return CGSize(width: max(320, placement.centerClearWidth + 120), height: notchH + 40)
+                return CGSize(width: max(336, placement.centerClearWidth + 128), height: notchH + 42)
             }
-            return CGSize(width: 300, height: 44)
+            return CGSize(width: 310, height: 46)
 
         case .expanded:
-            let height: CGFloat = placement.hasPhysicalNotch ? (notchH + 266) : 284
+            let height: CGFloat = placement.hasPhysicalNotch ? (notchH + 278) : 296
             return CGSize(width: Self.expandedWidth, height: height)
         }
     }
@@ -189,7 +189,7 @@ public final class IsleHubState: ObservableObject {
     /// Maximum panel host window size needed to house all animated states without AppKit frame jitter.
     public var maxHostWindowSize: CGSize {
         let notchH = max(placement.topClearHeight, 34)
-        let maxH: CGFloat = placement.hasPhysicalNotch ? (notchH + 280) : 298
+        let maxH: CGFloat = placement.hasPhysicalNotch ? (notchH + 292) : 310
         return CGSize(width: Self.expandedWidth + 24, height: maxH)
     }
 }
@@ -216,6 +216,10 @@ public struct IslandRootView: View {
         self.monitor = hub.monitor
     }
 
+    private var activeAccent: Color {
+        IsleTheme.accent(for: hub.activeTab)
+    }
+
     private var modeAnimation: Animation {
         switch bus.mode {
         case .expanded:
@@ -239,8 +243,8 @@ public struct IslandRootView: View {
                 islandBackground(isNotched: isNotched)
 
                 content
-                    .padding(.horizontal, earInset + 12)
-                    .padding(.bottom, bus.mode == .expanded ? 14 : 0)
+                    .padding(.horizontal, earInset + 14)
+                    .padding(.bottom, bus.mode == .expanded ? 16 : 0)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
             .clipShape(islandClipShape(isNotched: isNotched))
@@ -250,7 +254,7 @@ public struct IslandRootView: View {
             }
             .animation(modeAnimation, value: bus.mode)
             .animation(.spring(duration: 0.30, bounce: 0.16), value: hub.activeTab)
-            .animation(.easeInOut(duration: 0.22), value: hub.liquidGlassEnabled)
+            .animation(.easeInOut(duration: 0.24), value: hub.liquidGlassEnabled)
 
             Spacer(minLength: 0)
         }
@@ -266,8 +270,8 @@ public struct IslandRootView: View {
 
     private var bottomCornerRadius: CGFloat {
         switch bus.mode {
-        case .expanded: return 26
-        case .hud: return 18
+        case .expanded: return 28
+        case .hud: return 19
         default: return 15
         }
     }
@@ -303,7 +307,8 @@ public struct IslandRootView: View {
                 liquidGlassEnabled: hub.liquidGlassEnabled,
                 isExpanded: isExpandedLike,
                 isDropTargeted: hub.isDropTargeted,
-                isNotched: true
+                isNotched: true,
+                accentColor: activeAccent
             )
         } else {
             LiquidGlassBackground(
@@ -311,7 +316,8 @@ public struct IslandRootView: View {
                 liquidGlassEnabled: hub.liquidGlassEnabled,
                 isExpanded: isExpandedLike,
                 isDropTargeted: hub.isDropTargeted,
-                isNotched: false
+                isNotched: false,
+                accentColor: activeAccent
             )
         }
     }
@@ -338,40 +344,40 @@ public struct IslandRootView: View {
 
     private var collapsedView: some View {
         let barHeight = max(hub.placement.topClearHeight, 34)
+        let dotColor = monitor.keepAwakeActive
+            ? IsleTheme.systemAccent
+            : (nowPlaying.isPlaying ? IsleTheme.mediaAccent : IsleTheme.shelfAccent)
         return HStack(spacing: 0) {
-            // Left Wing
             HStack(spacing: 5) {
                 Circle()
-                    .fill(monitor.keepAwakeActive ? Color.orange : Color.cyan)
+                    .fill(dotColor)
                     .frame(width: 6, height: 6)
-                    .shadow(color: (monitor.keepAwakeActive ? Color.orange : Color.cyan).opacity(0.8), radius: 3)
+                    .shadow(color: dotColor.opacity(0.85), radius: 3)
                 if !hub.placement.hasPhysicalNotch {
                     Text("Isle")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.92))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(IsleTheme.textPrimary)
                 } else {
                     Image(systemName: nowPlaying.isPlaying ? "music.note" : "sparkles")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(IsleTheme.textSecondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Center Dead-Zone (Hardware Notch Clearance)
             if hub.placement.hasPhysicalNotch {
                 Spacer().frame(width: hub.placement.centerClearWidth)
             }
 
-            // Right Wing
             HStack(spacing: 3) {
                 if monitor.isCharging {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: 8.5))
-                        .foregroundStyle(.green)
+                        .foregroundStyle(IsleTheme.clipboardAccent)
                 }
                 Text("\(monitor.batteryPercent)%")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.78))
+                    .foregroundStyle(IsleTheme.textPrimary.opacity(0.8))
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -382,27 +388,24 @@ public struct IslandRootView: View {
     private func compactView(label: String) -> some View {
         let barHeight = max(hub.placement.topClearHeight, 36)
         return HStack(spacing: 0) {
-            // Left Wing: Active Indicator + Source
             HStack(spacing: 6) {
                 Image(systemName: "waveform")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(IsleTheme.mediaAccent)
                 Text(nowPlaying.sourceApp.isEmpty ? "Playing" : nowPlaying.sourceApp)
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .foregroundStyle(IsleTheme.textPrimary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Center Dead-Zone (Hardware Notch Clearance)
             if hub.placement.hasPhysicalNotch {
                 Spacer().frame(width: hub.placement.centerClearWidth)
             }
 
-            // Right Wing: Track Title
             Text(label)
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.88))
+                .foregroundStyle(IsleTheme.textPrimary.opacity(0.88))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -412,28 +415,36 @@ public struct IslandRootView: View {
     }
 
     private func hudView(title: String, level: Double) -> some View {
-        VStack(spacing: 0) {
+        let isCopy = title.lowercased().contains("copied")
+        let hudColor = isCopy ? IsleTheme.clipboardAccent : IsleTheme.mediaAccent
+        return VStack(spacing: 0) {
             if hub.placement.hasPhysicalNotch {
                 Spacer().frame(height: hub.placement.topClearHeight + 4)
             }
             HStack(spacing: 10) {
-                Image(systemName: title.lowercased().contains("copied") ? "checkmark.circle.fill" : "speaker.wave.2.fill")
+                Image(systemName: isCopy ? "checkmark.circle.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(hudColor)
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(IsleTheme.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.16))
+                        Capsule().fill(Color.white.opacity(0.14))
                         Capsule()
-                            .fill(LinearGradient(colors: [.cyan, .blue], startPoint: .leading, endPoint: .trailing))
+                            .fill(
+                                LinearGradient(
+                                    colors: [hudColor, hudColor.opacity(0.7)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
                             .frame(width: max(6, geo.size.width * CGFloat(min(max(level, 0), 1))))
                     }
                 }
-                .frame(width: 110, height: 6)
+                .frame(width: 112, height: 6)
             }
             .padding(.vertical, 6)
         }
@@ -443,91 +454,69 @@ public struct IslandRootView: View {
 
     private var expandedView: some View {
         let topBarHeight = max(hub.placement.topClearHeight, 34)
-        return VStack(spacing: 10) {
+        return VStack(spacing: 12) {
             // Row 1: Notch-Split Header (Left Wing | Hardware Notch Space | Right Wing)
             HStack(spacing: 0) {
-                // Left Wing: Brand & Active Badges
                 HStack(spacing: 7) {
                     Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: monitor.keepAwakeActive ? [.orange, .yellow] : [.cyan, .blue],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        .fill(IsleTheme.gradient(for: hub.activeTab))
                         .frame(width: 8, height: 8)
+                        .shadow(color: activeAccent.opacity(0.75), radius: 4)
                     Text("Isle")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(IsleTheme.textPrimary)
                     if monitor.keepAwakeActive {
-                        badgePill(text: "Awake", color: .orange)
+                        badgePill(text: "Awake", color: IsleTheme.systemAccent)
                     } else if nowPlaying.isPlaying {
-                        badgePill(text: "Live", color: .cyan)
+                        badgePill(text: "Playing", color: IsleTheme.mediaAccent)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                // Center Hardware Notch Clearance (100% Empty)
                 if hub.placement.hasPhysicalNotch {
                     Spacer().frame(width: hub.placement.centerClearWidth)
                 }
 
-                // Right Wing: Live Telemetry + Pin + Collapse
-                HStack(spacing: 8) {
-                    HStack(spacing: 3) {
+                HStack(spacing: 7) {
+                    HStack(spacing: 4) {
                         Image(systemName: monitor.isCharging ? "battery.100.bolt" : "battery.75")
                             .font(.system(size: 10))
-                            .foregroundStyle(monitor.isCharging ? .green : .white.opacity(0.7))
+                            .foregroundStyle(monitor.isCharging ? IsleTheme.clipboardAccent : IsleTheme.textSecondary)
                         Text("\(monitor.batteryPercent)%")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.78))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(IsleTheme.textPrimary.opacity(0.8))
                     }
+                    .padding(.trailing, 2)
 
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.22)) {
+                    headerIconButton(
+                        icon: hub.liquidGlassEnabled ? "drop.halffull" : "circle.fill",
+                        active: hub.liquidGlassEnabled,
+                        activeColor: IsleTheme.shelfSecondary,
+                        help: hub.liquidGlassEnabled ? "Liquid Glass: ON (click for Obsidian)" : "Liquid Glass: OFF"
+                    ) {
+                        withAnimation(.easeInOut(duration: 0.24)) {
                             hub.liquidGlassEnabled.toggle()
                         }
-                    } label: {
-                        Image(systemName: hub.liquidGlassEnabled ? "drop.halffull" : "circle.fill")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(hub.liquidGlassEnabled ? .cyan : .white.opacity(0.55))
-                            .frame(width: 22, height: 22)
-                            .background(
-                                hub.liquidGlassEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
-                                in: Circle()
-                            )
                     }
-                    .buttonStyle(.plain)
-                    .help(hub.liquidGlassEnabled ? "Liquid Glass: ON (click for Obsidian)" : "Liquid Glass: OFF")
 
-                    Button {
+                    headerIconButton(
+                        icon: hub.isPinned ? "pin.fill" : "pin",
+                        active: hub.isPinned,
+                        activeColor: IsleTheme.systemAccent,
+                        help: hub.isPinned ? "Unpin Isle (auto-hide on mouse leave)" : "Pin Isle open"
+                    ) {
                         hub.isPinned.toggle()
-                    } label: {
-                        Image(systemName: hub.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(hub.isPinned ? .orange : .white.opacity(0.55))
-                            .frame(width: 22, height: 22)
-                            .background(
-                                hub.isPinned ? Color.orange.opacity(0.18) : Color.white.opacity(0.08),
-                                in: Circle()
-                            )
                     }
-                    .buttonStyle(.plain)
-                    .help(hub.isPinned ? "Unpin Isle (auto-hide on mouse leave)" : "Pin Isle open")
 
-                    Button {
+                    headerIconButton(
+                        icon: "chevron.up",
+                        active: false,
+                        activeColor: IsleTheme.textPrimary,
+                        help: "Collapse Isle (Esc)"
+                    ) {
                         hub.isPinned = false
                         bus.setExpanded(false)
-                    } label: {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.65))
-                            .frame(width: 22, height: 22)
-                            .background(Color.white.opacity(0.08), in: Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help("Collapse Isle (Esc)")
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -547,10 +536,35 @@ public struct IslandRootView: View {
         }
     }
 
+    private func headerIconButton(
+        icon: String,
+        active: Bool,
+        activeColor: Color,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(active ? activeColor : IsleTheme.textSecondary)
+                .frame(width: 22, height: 22)
+                .background(
+                    active ? activeColor.opacity(0.18) : Color.white.opacity(0.07),
+                    in: Circle()
+                )
+                .overlay(
+                    Circle().stroke(active ? activeColor.opacity(0.4) : Color.white.opacity(0.08), lineWidth: 0.7)
+                )
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
     private var segmentedTabBar: some View {
         HStack(spacing: 4) {
             ForEach(IslandTab.allCases) { tab in
                 let active = hub.activeTab == tab
+                let tabColor = IsleTheme.accent(for: tab)
                 Button {
                     withAnimation(.spring(duration: 0.30, bounce: 0.18)) {
                         hub.activeTab = tab
@@ -559,22 +573,27 @@ public struct IslandRootView: View {
                     HStack(spacing: 5) {
                         Image(systemName: tab.icon)
                             .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(active ? tabColor : IsleTheme.textSecondary)
                         Text(tab.rawValue)
                             .font(.system(size: 11, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? IsleTheme.textPrimary : IsleTheme.textSecondary)
                         if tab == .shelf, !fileShelf.stagedFiles.isEmpty {
-                            countBadge(fileShelf.stagedFiles.count, active: active)
+                            countBadge(fileShelf.stagedFiles.count, color: tabColor)
                         } else if tab == .clipboard, !clipboard.records.isEmpty {
-                            countBadge(min(clipboard.records.count, 99), active: active)
+                            countBadge(min(clipboard.records.count, 99), color: tabColor)
                         }
                     }
-                    .foregroundStyle(active ? .black : .white.opacity(0.78))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 6.5)
                     .background {
                         if active {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(Color.white.opacity(0.95))
-                                .shadow(color: .white.opacity(0.25), radius: 6, y: 1)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(tabColor.opacity(0.20))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(tabColor.opacity(0.48), lineWidth: 0.85)
+                                )
+                                .shadow(color: tabColor.opacity(0.22), radius: 8, y: 1)
                                 .matchedGeometryEffect(id: "isle-active-tab", in: tabNamespace)
                         }
                     }
@@ -582,26 +601,27 @@ public struct IslandRootView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
+        .padding(3.5)
+        .isleCard(cornerRadius: 13, liquidGlass: hub.liquidGlassEnabled)
     }
 
     private func badgePill(text: String, color: Color) -> some View {
         Text(text)
             .font(.system(size: 9, weight: .bold))
             .foregroundStyle(color)
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 6.5)
             .padding(.vertical, 2)
-            .background(color.opacity(0.18), in: Capsule())
+            .background(color.opacity(0.16), in: Capsule())
+            .overlay(Capsule().stroke(color.opacity(0.32), lineWidth: 0.6))
     }
 
-    private func countBadge(_ count: Int, active: Bool) -> some View {
+    private func countBadge(_ count: Int, color: Color) -> some View {
         Text("\(count)")
             .font(.system(size: 9, weight: .bold, design: .monospaced))
-            .foregroundStyle(active ? .white : .cyan)
+            .foregroundStyle(color)
             .padding(.horizontal, 4.5)
             .padding(.vertical, 1)
-            .background(active ? Color.black.opacity(0.75) : Color.cyan.opacity(0.2), in: Capsule())
+            .background(color.opacity(0.18), in: Capsule())
     }
 
     @ViewBuilder
@@ -624,48 +644,60 @@ public struct IslandRootView: View {
 
     private var mediaTabView: some View {
         VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: nowPlaying.isPlaying
-                                ? [Color.cyan, Color.blue, Color.indigo]
-                                : [Color.white.opacity(0.14), Color.white.opacity(0.06)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+            HStack(spacing: 16) {
+                ZStack {
+                    if nowPlaying.isPlaying {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(IsleTheme.mediaAccent.opacity(0.38))
+                            .frame(width: 64, height: 64)
+                            .blur(radius: 12)
+                    }
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(
+                            nowPlaying.isPlaying
+                                ? IsleTheme.gradient(for: .media)
+                                : LinearGradient(
+                                    colors: [Color.white.opacity(0.12), Color.white.opacity(0.05)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
                         )
-                    )
-                    .frame(width: 58, height: 58)
-                    .overlay(
-                        Image(systemName: nowPlaying.isPlaying ? "waveform" : "music.note")
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundStyle(.white)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.white.opacity(0.16), lineWidth: 0.75)
-                    )
+                        .frame(width: 66, height: 66)
+                        .overlay(
+                            Image(systemName: nowPlaying.isPlaying ? "waveform" : "music.note")
+                                .font(.system(size: 24, weight: .semibold))
+                                .foregroundStyle(.white)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(Color.white.opacity(0.22), lineWidth: 0.75)
+                        )
+                }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(nowPlaying.trackTitle.isEmpty ? "Nothing Playing" : nowPlaying.trackTitle)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(IsleTheme.textPrimary)
                         .lineLimit(1)
                     Text(nowPlaying.artist.isEmpty ? "Play Spotify or Apple Music to control here" : nowPlaying.artist)
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.white.opacity(0.62))
+                        .foregroundStyle(IsleTheme.textSecondary)
                         .lineLimit(1)
-                    if !nowPlaying.sourceApp.isEmpty {
-                        badgePill(text: nowPlaying.sourceApp, color: .cyan)
+                    HStack(spacing: 6) {
+                        if !nowPlaying.sourceApp.isEmpty {
+                            badgePill(text: nowPlaying.sourceApp, color: IsleTheme.mediaAccent)
+                        } else {
+                            badgePill(text: "Ready", color: IsleTheme.textSecondary)
+                        }
                     }
                 }
-                Spacer()
+                Spacer(minLength: 8)
 
                 HStack(spacing: 10) {
                     mediaControlButton(icon: "backward.fill", size: 13, filled: false) {
                         nowPlaying.previousTrack()
                     }
-                    mediaControlButton(icon: nowPlaying.isPlaying ? "pause.fill" : "play.fill", size: 15, filled: true) {
+                    mediaControlButton(icon: nowPlaying.isPlaying ? "pause.fill" : "play.fill", size: 16, filled: true) {
                         nowPlaying.playPause()
                     }
                     mediaControlButton(icon: "forward.fill", size: 13, filled: false) {
@@ -673,30 +705,39 @@ public struct IslandRootView: View {
                     }
                 }
             }
-            .padding(12)
-            .isleCard(cornerRadius: 16, liquidGlass: hub.liquidGlassEnabled)
+            .padding(14)
+            .isleCard(cornerRadius: 18, liquidGlass: hub.liquidGlassEnabled)
 
-            // Volume Control Bar
+            // Integrated Volume Control Dock
             HStack(spacing: 10) {
-                Image(systemName: "speaker.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.55))
+                Button { nowPlaying.setSystemVolume(0) } label: {
+                    Image(systemName: nowPlaying.volumeLevel <= 0.01 ? "speaker.slash.fill" : "speaker.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(IsleTheme.textSecondary)
+                }
+                .buttonStyle(.plain)
+
                 Slider(value: Binding(
                     get: { nowPlaying.volumeLevel },
                     set: { nowPlaying.setSystemVolume($0) }
                 ), in: 0...1)
-                .tint(.cyan)
-                Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.75))
+                .tint(IsleTheme.mediaAccent)
+
+                Button { nowPlaying.setSystemVolume(1.0) } label: {
+                    Image(systemName: "speaker.wave.3.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(IsleTheme.textPrimary.opacity(0.8))
+                }
+                .buttonStyle(.plain)
+
                 Text("\(Int(nowPlaying.volumeLevel * 100))%")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(IsleTheme.textSecondary)
                     .frame(width: 34, alignment: .trailing)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .isleCard(cornerRadius: 13, liquidGlass: hub.liquidGlassEnabled)
         }
     }
 
@@ -704,9 +745,19 @@ public struct IslandRootView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: size, weight: .bold))
-                .foregroundStyle(filled ? .black : .white.opacity(0.88))
-                .frame(width: filled ? 36 : 30, height: filled ? 36 : 30)
-                .background(filled ? Color.white : Color.white.opacity(0.1), in: Circle())
+                .foregroundStyle(filled ? .white : IsleTheme.textPrimary.opacity(0.9))
+                .frame(width: filled ? 40 : 32, height: filled ? 40 : 32)
+                .background {
+                    if filled {
+                        Circle()
+                            .fill(IsleTheme.gradient(for: .media))
+                            .shadow(color: IsleTheme.mediaAccent.opacity(0.45), radius: 8, y: 2)
+                    } else {
+                        Circle()
+                            .fill(Color.white.opacity(0.09))
+                            .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 0.7))
+                    }
+                }
         }
         .buttonStyle(.plain)
     }
@@ -714,87 +765,101 @@ public struct IslandRootView: View {
     // MARK: - Shelf & AirDrop Tab
 
     private var shelfTabView: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        Group {
             if fileShelf.stagedFiles.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: "tray.and.arrow.down.fill")
-                        .font(.system(size: 24))
-                        .foregroundStyle(
-                            LinearGradient(colors: [.cyan, .blue], startPoint: .top, endPoint: .bottom)
-                        )
+                VStack(spacing: 8) {
+                    ZStack {
+                        Circle()
+                            .fill(IsleTheme.shelfAccent.opacity(0.18))
+                            .frame(width: 44, height: 44)
+                        Image(systemName: "tray.and.arrow.down.fill")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(IsleTheme.gradient(for: .shelf))
+                    }
                     Text("Drop files anywhere onto the Isle notch")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
-                    Text("Stage files temporarily across Spaces or send in 1 click via AirDrop")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(IsleTheme.textPrimary)
+                    Text("Stage files across Spaces or send immediately via AirDrop")
+                        .font(.system(size: 11))
+                        .foregroundStyle(IsleTheme.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(
-                            hub.isDropTargeted ? Color.cyan : Color.white.opacity(0.14),
-                            style: StrokeStyle(lineWidth: 1.2, dash: [6, 4])
+                            hub.isDropTargeted ? IsleTheme.shelfAccent : Color.white.opacity(0.14),
+                            style: StrokeStyle(lineWidth: 1.3, dash: [6, 5])
                         )
                         .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(hub.isDropTargeted ? Color.cyan.opacity(0.12) : Color.white.opacity(0.03))
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(hub.isDropTargeted ? IsleTheme.shelfAccent.opacity(0.14) : IsleTheme.surfaceSubtle)
                         )
                 )
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(fileShelf.stagedFiles, id: \.self) { url in
-                            HStack(spacing: 7) {
-                                Image(systemName: "doc.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.cyan)
-                                Text(url.lastPathComponent)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                Button { fileShelf.remove(url) } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.white.opacity(0.45))
+                HStack(spacing: 12) {
+                    ScrollView {
+                        LazyVStack(spacing: 6) {
+                            ForEach(fileShelf.stagedFiles, id: \.self) { url in
+                                HStack(spacing: 9) {
+                                    Image(systemName: IsleTheme.fileIcon(for: url))
+                                        .font(.system(size: 14))
+                                        .foregroundStyle(IsleTheme.shelfSecondary)
+                                        .frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(url.lastPathComponent)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(IsleTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text(url.deletingLastPathComponent().lastPathComponent)
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(IsleTheme.textTertiary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    Button { fileShelf.remove(url) } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 13))
+                                            .foregroundStyle(IsleTheme.textTertiary)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(Color.white.opacity(0.1), lineWidth: 0.75)
-                            )
                         }
                     }
-                }
-                Spacer(minLength: 0)
-                HStack(spacing: 8) {
-                    Button {
-                        fileShelf.sendViaAirDrop()
-                    } label: {
-                        Label("Send via AirDrop (\(fileShelf.stagedFiles.count))", systemImage: "airplayaudio")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Color.cyan, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
 
-                    Button {
-                        fileShelf.clear()
-                    } label: {
-                        Text("Clear Shelf")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.75))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.1), in: Capsule())
+                    VStack(spacing: 8) {
+                        Button {
+                            fileShelf.sendViaAirDrop()
+                        } label: {
+                            VStack(spacing: 6) {
+                                Image(systemName: "airplayaudio")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("AirDrop (\(fileShelf.stagedFiles.count))")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(IsleTheme.gradient(for: .shelf), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .shadow(color: IsleTheme.shelfAccent.opacity(0.35), radius: 10, y: 3)
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            fileShelf.clear()
+                        } label: {
+                            Text("Clear Shelf")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(IsleTheme.textSecondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .frame(width: 148)
                 }
             }
         }
@@ -803,47 +868,47 @@ public struct IslandRootView: View {
     // MARK: - Clipboard + CleanURL Tab
 
     private var clipboardTabView: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 9) {
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(IsleTheme.textTertiary)
                     TextField("Search clipboard (Rust FTS5)...", text: $clipboard.searchQuery)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 12))
+                        .foregroundStyle(IsleTheme.textPrimary)
                         .focused($searchFieldFocused)
                     if !clipboard.searchQuery.isEmpty {
                         Button {
                             clipboard.searchQuery = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(IsleTheme.textTertiary)
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
 
                 Button {
                     clipboard.cleanURLEnabled.toggle()
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: clipboard.cleanURLEnabled ? "link.badge.plus" : "link")
-                            .font(.system(size: 10))
+                            .font(.system(size: 10.5))
                         Text("CleanURL")
                             .font(.system(size: 10.5, weight: .semibold))
                     }
-                    .foregroundStyle(clipboard.cleanURLEnabled ? .black : .white.opacity(0.7))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
+                    .foregroundStyle(clipboard.cleanURLEnabled ? .black : IsleTheme.textSecondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
                     .background(
-                        clipboard.cleanURLEnabled ? Color.cyan : Color.white.opacity(0.09),
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        clipboard.cleanURLEnabled ? IsleTheme.clipboardAccent : IsleTheme.surfaceElevated,
+                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
                     )
                 }
                 .buttonStyle(.plain)
@@ -852,10 +917,10 @@ public struct IslandRootView: View {
                     clipboard.clearAll()
                 } label: {
                     Image(systemName: "trash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .padding(6.5)
-                        .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(IsleTheme.textSecondary)
+                        .padding(7.5)
+                        .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
                 }
                 .buttonStyle(.plain)
                 .help("Clear clipboard history")
@@ -864,44 +929,45 @@ public struct IslandRootView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 5) {
                     if clipboard.records.isEmpty {
-                        VStack(spacing: 4) {
-                            Text("No clipboard items yet")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.7))
-                            Text("Copy text anywhere — Isle indexes locally in Rust SQLite & strips UTM trackers.")
+                        VStack(spacing: 5) {
+                            Text("Clipboard history is empty")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(IsleTheme.textPrimary.opacity(0.8))
+                            Text("Copy text anywhere — Isle indexes locally in Rust SQLite & auto-strips UTM trackers.")
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(IsleTheme.textSecondary)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 26)
+                        .padding(.top, 30)
                     } else {
                         ForEach(clipboard.records) { rec in
+                            let isURL = rec.content.hasPrefix("http://") || rec.content.hasPrefix("https://")
                             Button {
                                 clipboard.copyToClipboard(rec)
                                 bus.showHUD(title: "Copied to Clipboard", level: 1.0, durationNanoseconds: 950_000_000)
                             } label: {
-                                HStack(spacing: 8) {
+                                HStack(spacing: 9) {
+                                    Image(systemName: isURL ? "link" : "text.alignleft")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(isURL ? IsleTheme.clipboardAccent : IsleTheme.textTertiary)
+                                        .frame(width: 16)
                                     Text(rec.content.replacingOccurrences(of: "\n", with: " "))
                                         .font(.system(size: 11.5))
-                                        .foregroundStyle(.white.opacity(0.92))
+                                        .foregroundStyle(IsleTheme.textPrimary)
                                         .lineLimit(1)
                                     Spacer()
                                     if let app = rec.sourceApp {
                                         Text(app)
                                             .font(.system(size: 9.5, weight: .medium))
-                                            .foregroundStyle(.cyan.opacity(0.85))
-                                            .padding(.horizontal, 6)
+                                            .foregroundStyle(IsleTheme.clipboardAccent)
+                                            .padding(.horizontal, 7)
                                             .padding(.vertical, 2)
-                                            .background(Color.cyan.opacity(0.12), in: Capsule())
+                                            .background(IsleTheme.clipboardAccent.opacity(0.14), in: Capsule())
                                     }
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 7)
-                                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .stroke(Color.white.opacity(0.06), lineWidth: 0.75)
-                                )
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 7.5)
+                                .isleCard(cornerRadius: 10, liquidGlass: hub.liquidGlassEnabled)
                             }
                             .buttonStyle(.plain)
                         }
@@ -914,7 +980,8 @@ public struct IslandRootView: View {
     // MARK: - Safe Cleaner Tab
 
     private var cleanerTabView: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let totalBytes = cleaner.candidates.reduce(UInt64(0)) { $0 + $1.byteSize }
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Picker("App", selection: $cleaner.selectedApp) {
                     Text("Select an app to scan...").tag(Optional<InstalledAppEntry>.none)
@@ -930,11 +997,13 @@ public struct IslandRootView: View {
                 } label: {
                     Label("Scan", systemImage: "magnifyingglass")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5.5)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                         .background(
-                            cleaner.selectedApp == nil ? Color.white.opacity(0.25) : Color.cyan,
+                            cleaner.selectedApp == nil
+                                ? AnyShapeStyle(Color.white.opacity(0.16))
+                                : AnyShapeStyle(IsleTheme.gradient(for: .cleaner)),
                             in: Capsule()
                         )
                 }
@@ -942,15 +1011,22 @@ public struct IslandRootView: View {
                 .disabled(cleaner.selectedApp == nil)
 
                 if !cleaner.candidates.isEmpty {
+                    Text(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(IsleTheme.cleanerAccent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(IsleTheme.cleanerAccent.opacity(0.15), in: Capsule())
+
                     Button {
                         cleaner.moveAllCandidatesToTrash()
                     } label: {
                         Label("Trash All", systemImage: "trash.fill")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5.5)
-                            .background(Color.red.opacity(0.88), in: Capsule())
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(IsleTheme.mediaAccent, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -959,31 +1035,46 @@ public struct IslandRootView: View {
             if !cleaner.statusMessage.isEmpty {
                 Text(cleaner.statusMessage)
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(IsleTheme.cleanerAccent)
             }
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 5) {
-                    ForEach(cleaner.candidates) { item in
-                        HStack(spacing: 8) {
-                            Text(item.category)
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(.cyan)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.cyan.opacity(0.14), in: Capsule())
-                            Text(URL(fileURLWithPath: item.path).lastPathComponent)
-                                .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.9))
-                                .lineLimit(1)
-                            Spacer()
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file))
-                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.65))
+            if cleaner.candidates.isEmpty {
+                VStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 18))
+                        .foregroundStyle(IsleTheme.cleanerAccent.opacity(0.85))
+                    Text("Safe Rust App Leftover Scanner")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(IsleTheme.textPrimary.opacity(0.85))
+                    Text("Scans ~/Library caches & leftovers via allowlist — moves items safely to Trash.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(IsleTheme.textSecondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        ForEach(cleaner.candidates) { item in
+                            HStack(spacing: 9) {
+                                Text(item.category)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(IsleTheme.cleanerAccent)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(IsleTheme.cleanerAccent.opacity(0.15), in: Capsule())
+                                Text(URL(fileURLWithPath: item.path).lastPathComponent)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(IsleTheme.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file))
+                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(IsleTheme.textSecondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .isleCard(cornerRadius: 10, liquidGlass: hub.liquidGlassEnabled)
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
@@ -995,29 +1086,33 @@ public struct IslandRootView: View {
     private var systemTabView: some View {
         let memRatio = monitor.memoryTotalGB > 0 ? min(monitor.memoryUsedGB / monitor.memoryTotalGB, 1.0) : 0
         let cpuRatio = min(monitor.loadAverage1m / Double(max(ProcessInfo.processInfo.processorCount, 1)), 1.0)
+        let pickedColor = monitor.lastPickedHex.flatMap { IsleTheme.color(fromHex: $0) }
 
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 statBox(
+                    icon: monitor.isCharging ? "battery.100.bolt" : "battery.75",
                     title: "Battery",
                     value: "\(monitor.batteryPercent)%",
                     subtitle: monitor.isCharging ? "Charging" : "On Battery",
                     progress: Double(monitor.batteryPercent) / 100.0,
-                    accent: monitor.isCharging ? .green : .cyan
+                    accent: monitor.isCharging ? IsleTheme.clipboardAccent : IsleTheme.shelfSecondary
                 )
                 statBox(
+                    icon: "memorychip",
                     title: "Memory",
                     value: String(format: "%.1f GB", monitor.memoryUsedGB),
                     subtitle: String(format: "of %.0f GB", monitor.memoryTotalGB),
                     progress: memRatio,
-                    accent: memRatio > 0.85 ? .orange : .blue
+                    accent: memRatio > 0.85 ? IsleTheme.systemAccent : IsleTheme.shelfAccent
                 )
                 statBox(
+                    icon: "cpu",
                     title: "CPU Load",
                     value: String(format: "%.2f", monitor.loadAverage1m),
                     subtitle: "\(ProcessInfo.processInfo.processorCount) cores • 1m",
                     progress: cpuRatio,
-                    accent: cpuRatio > 0.8 ? .red : .purple
+                    accent: cpuRatio > 0.8 ? IsleTheme.mediaAccent : IsleTheme.cleanerAccent
                 )
             }
 
@@ -1025,37 +1120,53 @@ public struct IslandRootView: View {
                 Button {
                     monitor.toggleKeepAwake()
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 7) {
                         Image(systemName: monitor.keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer")
+                            .font(.system(size: 12, weight: .semibold))
                         Text(monitor.keepAwakeActive ? "Keep Awake: ON" : "Keep Awake: OFF")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                     }
-                    .foregroundStyle(monitor.keepAwakeActive ? .black : .white.opacity(0.88))
+                    .foregroundStyle(monitor.keepAwakeActive ? .black : IsleTheme.textPrimary)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(
-                        monitor.keepAwakeActive ? Color.orange : Color.white.opacity(0.09),
-                        in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    )
+                    .padding(.vertical, 9.5)
+                    .background {
+                        if monitor.keepAwakeActive {
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .fill(IsleTheme.gradient(for: .system))
+                                .shadow(color: IsleTheme.systemAccent.opacity(0.38), radius: 10, y: 2)
+                        } else {
+                            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                .fill(IsleTheme.surfaceElevated)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .stroke(IsleTheme.borderSubtle, lineWidth: 0.75)
+                                )
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
 
                 Button {
                     monitor.pickColorToClipboard()
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "eyedropper")
+                    HStack(spacing: 7) {
+                        if let pickedColor {
+                            Circle()
+                                .fill(pickedColor)
+                                .frame(width: 13, height: 13)
+                                .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 0.8))
+                        } else {
+                            Image(systemName: "eyedropper")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(IsleTheme.systemAccent)
+                        }
                         Text(monitor.lastPickedHex ?? "Color Picker")
-                            .font(.system(size: 11.5, weight: .semibold, design: monitor.lastPickedHex == nil ? .default : .monospaced))
+                            .font(.system(size: 12, weight: .semibold, design: monitor.lastPickedHex == nil ? .default : .monospaced))
+                            .foregroundStyle(IsleTheme.textPrimary)
                     }
-                    .foregroundStyle(.white.opacity(0.9))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(Color.white.opacity(0.1), lineWidth: 0.75)
-                    )
+                    .padding(.vertical, 9.5)
+                    .isleCard(cornerRadius: 13, liquidGlass: hub.liquidGlassEnabled)
                 }
                 .buttonStyle(.plain)
             }
@@ -1063,35 +1174,42 @@ public struct IslandRootView: View {
     }
 
     private func statBox(
+        icon: String,
         title: String,
         value: String,
         subtitle: String,
         progress: Double,
         accent: Color
     ) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(accent)
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(IsleTheme.textSecondary)
+            }
             Text(value)
-                .font(.system(size: 16, weight: .bold, design: .monospaced))
-                .foregroundStyle(.white)
+                .font(.system(size: 17, weight: .bold, design: .monospaced))
+                .foregroundStyle(IsleTheme.textPrimary)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(Color.white.opacity(0.10))
                     Capsule()
                         .fill(accent)
-                        .frame(width: max(4, geo.size.width * CGFloat(min(max(progress, 0), 1))))
+                        .shadow(color: accent.opacity(0.55), radius: 4)
+                        .frame(width: max(5, geo.size.width * CGFloat(min(max(progress, 0), 1))))
                 }
             }
-            .frame(height: 4)
+            .frame(height: 4.5)
             Text(subtitle)
                 .font(.system(size: 9.5, weight: .medium))
-                .foregroundStyle(accent.opacity(0.9))
+                .foregroundStyle(IsleTheme.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .isleCard(cornerRadius: 13, liquidGlass: hub.liquidGlassEnabled)
+        .padding(12)
+        .isleCard(cornerRadius: 15, liquidGlass: hub.liquidGlassEnabled)
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
