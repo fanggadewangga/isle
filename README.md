@@ -88,13 +88,12 @@ stateDiagram-v2
 
 | Module | Status | Description | Permissions Required |
 | --- | --- | --- | --- |
-| **Dynamic Island Shell** | ✅ Core | Notch geometry + non-notched floating pill, non-activating `NSPanel`, 120Hz spring | None |
-| **Now Playing** | 🚧 Phase 2 | Apple Music / Spotify / browser media controls & artwork | Automation (opt-in) |
-| **System HUD** | 🚧 Phase 2 | Sleek volume & brightness bar inside the notch | Accessibility (opt-in) |
-| **File Shelf & AirDrop** | 🚧 Phase 2 | Temporary drag-and-drop staging tray + 1-click AirDrop | None |
-| **Safe App & Cache Cleaner** | ✅ Rust Core | Scans user app leftovers & safe caches (allowlist + Trash-only) | None (user dir only) |
-| **Clipboard + CleanURL** | ✅ Rust Core | Local SQLite FTS5 history, pin, filter/sort, strip `utm_*`/`fbclid` | Accessibility (auto-paste) |
-| **System Monitor & KeepAwake** | 🚧 Phase 3 | CPU, RAM pressure, battery wattage, `IOPMAssertion` keep-awake | None |
+| **Dynamic Island Shell** | ✅ Ready | Notch geometry + non-notched floating pill, non-activating `NSPanel`, 120Hz spring | None |
+| **Now Playing + Volume HUD** | ✅ Ready | Apple Music / Spotify playback controls & integrated volume slider HUD | Automation (opt-in) |
+| **File Shelf & AirDrop** | ✅ Ready | Drag-and-drop file staging tray onto the notch + 1-click AirDrop | None |
+| **Clipboard + CleanURL** | ✅ Ready | Local SQLite FTS5 history, search, concealed-type filter, strip `utm_*`/`fbclid` | None (click to copy) |
+| **Safe App & Cache Cleaner** | ✅ Ready | Scans user app leftovers & safe caches (Rust allowlist + Trash-only) | None (user dir only) |
+| **System Monitor, KeepAwake & Color Picker** | ✅ Ready | Live CPU load, Mach RAM usage, IOKit battery, `IOPMAssertion` Keep Awake, `NSColorSampler` | None |
 
 ---
 
