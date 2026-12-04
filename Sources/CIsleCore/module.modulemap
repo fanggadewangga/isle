@@ -1,0 +1,4 @@
+module CIsleCore {
+    header "include/isle_core.h"
+    export *
+}

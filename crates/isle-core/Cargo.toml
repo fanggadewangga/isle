@@ -1,0 +1,20 @@
+[package]
+name = "isle-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "isle_core"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+sha2 = "0.10"
+hex = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[dev-dependencies]
+tempfile = "3"
