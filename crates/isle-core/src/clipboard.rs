@@ -160,6 +160,12 @@ impl ClipboardStore {
         Ok(id)
     }
 
+    pub fn clear_all(&self) -> Result<usize, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let deleted = conn.execute("DELETE FROM clips", [])?;
+        Ok(deleted)
+    }
+
     pub fn list(
         &self,
         query: Option<&str>,
