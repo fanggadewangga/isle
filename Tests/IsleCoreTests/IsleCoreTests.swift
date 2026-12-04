@@ -89,4 +89,38 @@ final class IsleCoreTests: XCTestCase {
         XCTAssertEqual(results[0].byteSize, 1024)
         XCTAssertEqual(results[0].category, "Caches")
     }
+
+    func testRustFFIBridgeClipboardSQLiteFTS5Roundtrip() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("isle-clip-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let firstID = RustCoreBridge.clipboardUpsert(
+            dataDir: tmp.path,
+            text: "hello rust sqlite fts5",
+            sourceApp: "Notes"
+        )
+        XCTAssertGreaterThan(firstID, 0)
+
+        let secondID = RustCoreBridge.clipboardUpsert(
+            dataDir: tmp.path,
+            text: "second snippet swift",
+            sourceApp: "Xcode"
+        )
+        XCTAssertGreaterThan(secondID, 0)
+
+        let all = RustCoreBridge.clipboardList(dataDir: tmp.path, query: nil, limit: 10)
+        XCTAssertEqual(all.count, 2)
+        XCTAssertEqual(all[0].content, "second snippet swift")
+        XCTAssertEqual(all[0].sourceApp, "Xcode")
+
+        let searched = RustCoreBridge.clipboardList(dataDir: tmp.path, query: "fts5", limit: 10)
+        XCTAssertEqual(searched.count, 1)
+        XCTAssertEqual(searched[0].content, "hello rust sqlite fts5")
+
+        let deleted = RustCoreBridge.clipboardClearAll(dataDir: tmp.path)
+        XCTAssertEqual(deleted, 2)
+        XCTAssertTrue(RustCoreBridge.clipboardList(dataDir: tmp.path, query: nil, limit: 10).isEmpty)
+    }
 }
