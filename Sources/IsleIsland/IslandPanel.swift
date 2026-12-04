@@ -24,13 +24,15 @@ public enum IslandTab: String, CaseIterable, Identifiable {
 }
 
 /// Authentic macOS notch silhouette with concave top ears that merge seamlessly into the display bezel.
-public struct NotchShape: Shape {
+public struct NotchShape: InsettableShape {
     public var topCornerRadius: CGFloat
     public var bottomCornerRadius: CGFloat
+    public var insetAmount: CGFloat = 0
 
-    public init(topCornerRadius: CGFloat = 12, bottomCornerRadius: CGFloat = 24) {
+    public init(topCornerRadius: CGFloat = 12, bottomCornerRadius: CGFloat = 24, insetAmount: CGFloat = 0) {
         self.topCornerRadius = topCornerRadius
         self.bottomCornerRadius = bottomCornerRadius
+        self.insetAmount = insetAmount
     }
 
     public var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -41,35 +43,39 @@ public struct NotchShape: Shape {
         }
     }
 
-    public func path(in rect: CGRect) -> Path {
+    public func inset(by amount: CGFloat) -> NotchShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
+    }
+
+    public func path(in rawRect: CGRect) -> Path {
+        let rect = CGRect(
+            x: rawRect.minX + insetAmount,
+            y: rawRect.minY,
+            width: max(0, rawRect.width - insetAmount * 2),
+            height: max(0, rawRect.height - insetAmount)
+        )
         let tr = min(topCornerRadius, rect.height / 2, rect.width / 4)
         let br = min(bottomCornerRadius, rect.height / 2, rect.width / 4)
 
         var path = Path()
-        // Top-left outer ear
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        // Concave curve inward from top bezel into left vertical edge
         path.addQuadCurve(
             to: CGPoint(x: rect.minX + tr, y: rect.minY + tr),
             control: CGPoint(x: rect.minX + tr, y: rect.minY)
         )
-        // Left vertical edge down to bottom-left corner
         path.addLine(to: CGPoint(x: rect.minX + tr, y: rect.maxY - br))
-        // Bottom-left rounded corner
         path.addQuadCurve(
             to: CGPoint(x: rect.minX + tr + br, y: rect.maxY),
             control: CGPoint(x: rect.minX + tr, y: rect.maxY)
         )
-        // Bottom edge
         path.addLine(to: CGPoint(x: rect.maxX - tr - br, y: rect.maxY))
-        // Bottom-right rounded corner
         path.addQuadCurve(
             to: CGPoint(x: rect.maxX - tr, y: rect.maxY - br),
             control: CGPoint(x: rect.maxX - tr, y: rect.maxY)
         )
-        // Right vertical edge up to top-right ear
         path.addLine(to: CGPoint(x: rect.maxX - tr, y: rect.minY + tr))
-        // Concave curve outward into top bezel
         path.addQuadCurve(
             to: CGPoint(x: rect.maxX, y: rect.minY),
             control: CGPoint(x: rect.maxX - tr, y: rect.minY)
@@ -120,6 +126,7 @@ public final class IsleHubState: ObservableObject {
     @Published public var isPinned: Bool = false
     @Published public var isDropTargeted: Bool = false
     @Published public var isEditingSearch: Bool = false
+    @Published public var liquidGlassEnabled: Bool = true
 
     public init(
         registry: ModuleRegistry,
@@ -197,6 +204,7 @@ public struct IslandRootView: View {
     @ObservedObject private var monitor: SystemMonitorModule
 
     @FocusState private var searchFieldFocused: Bool
+    @Namespace private var tabNamespace
 
     public init(hub: IsleHubState) {
         self.hub = hub
@@ -206,6 +214,19 @@ public struct IslandRootView: View {
         self.clipboard = hub.clipboard
         self.cleaner = hub.cleaner
         self.monitor = hub.monitor
+    }
+
+    private var modeAnimation: Animation {
+        switch bus.mode {
+        case .expanded:
+            return .spring(duration: 0.44, bounce: 0.22)
+        case .hud:
+            return .spring(duration: 0.36, bounce: 0.16)
+        case .compact:
+            return .spring(duration: 0.36, bounce: 0.14)
+        case .collapsed:
+            return .spring(duration: 0.32, bounce: 0.06)
+        }
     }
 
     public var body: some View {
@@ -222,12 +243,14 @@ public struct IslandRootView: View {
                     .padding(.bottom, bus.mode == .expanded ? 14 : 0)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
+            .clipShape(islandClipShape(isNotched: isNotched))
             .contentShape(Rectangle())
             .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { providers in
                 handleFileDrop(providers)
             }
-            .animation(.spring(response: 0.30, dampingFraction: 0.80), value: bus.mode)
-            .animation(.spring(response: 0.26, dampingFraction: 0.82), value: hub.activeTab)
+            .animation(modeAnimation, value: bus.mode)
+            .animation(.spring(duration: 0.30, bounce: 0.16), value: hub.activeTab)
+            .animation(.easeInOut(duration: 0.22), value: hub.liquidGlassEnabled)
 
             Spacer(minLength: 0)
         }
@@ -249,41 +272,47 @@ public struct IslandRootView: View {
         }
     }
 
+    private func islandClipShape(isNotched: Bool) -> AnyShape {
+        if isNotched {
+            return AnyShape(
+                NotchShape(
+                    topCornerRadius: topEarRadius,
+                    bottomCornerRadius: bottomCornerRadius
+                )
+            )
+        }
+        return AnyShape(
+            RoundedRectangle(cornerRadius: bottomCornerRadius, style: .continuous)
+        )
+    }
+
     @ViewBuilder
     private func islandBackground(isNotched: Bool) -> some View {
+        let isExpandedLike: Bool = {
+            switch bus.mode {
+            case .expanded, .hud: return true
+            case .collapsed, .compact: return false
+            }
+        }()
         if isNotched {
-            let shape = NotchShape(
-                topCornerRadius: topEarRadius,
-                bottomCornerRadius: bottomCornerRadius
+            LiquidGlassBackground(
+                shape: NotchShape(
+                    topCornerRadius: topEarRadius,
+                    bottomCornerRadius: bottomCornerRadius
+                ),
+                liquidGlassEnabled: hub.liquidGlassEnabled,
+                isExpanded: isExpandedLike,
+                isDropTargeted: hub.isDropTargeted,
+                isNotched: true
             )
-            shape
-                .fill(Color.black)
-                .overlay(
-                    shape.stroke(
-                        hub.isDropTargeted
-                            ? Color.cyan.opacity(0.95)
-                            : Color.white.opacity(bus.mode == .expanded ? 0.13 : 0.08),
-                        lineWidth: hub.isDropTargeted ? 1.6 : 0.8
-                    )
-                )
-                .shadow(
-                    color: .black.opacity(bus.mode == .expanded ? 0.55 : 0.25),
-                    radius: bus.mode == .expanded ? 22 : 8,
-                    y: bus.mode == .expanded ? 8 : 3
-                )
         } else {
-            let shape = RoundedRectangle(cornerRadius: bottomCornerRadius, style: .continuous)
-            shape
-                .fill(Color.black.opacity(0.96))
-                .overlay(
-                    shape.stroke(
-                        hub.isDropTargeted
-                            ? Color.cyan.opacity(0.95)
-                            : Color.white.opacity(0.14),
-                        lineWidth: hub.isDropTargeted ? 1.6 : 0.8
-                    )
-                )
-                .shadow(color: .black.opacity(0.45), radius: 18, y: 6)
+            LiquidGlassBackground(
+                shape: RoundedRectangle(cornerRadius: bottomCornerRadius, style: .continuous),
+                liquidGlassEnabled: hub.liquidGlassEnabled,
+                isExpanded: isExpandedLike,
+                isDropTargeted: hub.isDropTargeted,
+                isNotched: false
+            )
         }
     }
 
@@ -292,12 +321,16 @@ public struct IslandRootView: View {
         switch bus.mode {
         case .collapsed:
             collapsedView
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
         case let .compact(label):
             compactView(label: label)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
         case let .hud(title, level):
             hudView(title: title, level: level)
+                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
         case .expanded:
             expandedView
+                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
         }
     }
 
@@ -452,6 +485,23 @@ public struct IslandRootView: View {
                     }
 
                     Button {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            hub.liquidGlassEnabled.toggle()
+                        }
+                    } label: {
+                        Image(systemName: hub.liquidGlassEnabled ? "drop.halffull" : "circle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(hub.liquidGlassEnabled ? .cyan : .white.opacity(0.55))
+                            .frame(width: 22, height: 22)
+                            .background(
+                                hub.liquidGlassEnabled ? Color.cyan.opacity(0.18) : Color.white.opacity(0.08),
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(hub.liquidGlassEnabled ? "Liquid Glass: ON (click for Obsidian)" : "Liquid Glass: OFF")
+
+                    Button {
                         hub.isPinned.toggle()
                     } label: {
                         Image(systemName: hub.isPinned ? "pin.fill" : "pin")
@@ -486,8 +536,13 @@ public struct IslandRootView: View {
             // Row 2: Segmented 5-Tab Bar (100% below the hardware notch!)
             segmentedTabBar
 
-            // Row 3: Rich Tab Content
+            // Row 3: Rich Tab Content with smooth crossfade
             tabBody
+                .id(hub.activeTab)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 4)),
+                    removal: .opacity
+                ))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
@@ -497,7 +552,9 @@ public struct IslandRootView: View {
             ForEach(IslandTab.allCases) { tab in
                 let active = hub.activeTab == tab
                 Button {
-                    hub.activeTab = tab
+                    withAnimation(.spring(duration: 0.30, bounce: 0.18)) {
+                        hub.activeTab = tab
+                    }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: tab.icon)
@@ -510,23 +567,23 @@ public struct IslandRootView: View {
                             countBadge(min(clipboard.records.count, 99), active: active)
                         }
                     }
-                    .foregroundStyle(active ? .black : .white.opacity(0.75))
+                    .foregroundStyle(active ? .black : .white.opacity(0.78))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
-                    .background(
-                        active ? Color.white : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    )
+                    .background {
+                        if active {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color.white.opacity(0.95))
+                                .shadow(color: .white.opacity(0.25), radius: 6, y: 1)
+                                .matchedGeometryEffect(id: "isle-active-tab", in: tabNamespace)
+                        }
+                    }
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(3)
-        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
-        )
+        .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
     }
 
     private func badgePill(text: String, color: Color) -> some View {
@@ -617,11 +674,7 @@ public struct IslandRootView: View {
                 }
             }
             .padding(12)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
-            )
+            .isleCard(cornerRadius: 16, liquidGlass: hub.liquidGlassEnabled)
 
             // Volume Control Bar
             HStack(spacing: 10) {
@@ -1038,11 +1091,7 @@ public struct IslandRootView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 0.75)
-        )
+        .isleCard(cornerRadius: 13, liquidGlass: hub.liquidGlassEnabled)
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {

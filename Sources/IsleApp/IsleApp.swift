@@ -51,6 +51,9 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
             NSMenuItem(title: "Expand / Collapse Isle", action: #selector(toggleIsland), keyEquivalent: "i")
         )
         menu.addItem(
+            NSMenuItem(title: "Toggle Liquid Glass", action: #selector(toggleLiquidGlass), keyEquivalent: "g")
+        )
+        menu.addItem(
             NSMenuItem(title: "Toggle Keep Awake", action: #selector(toggleKeepAwake), keyEquivalent: "k")
         )
         menu.addItem(
@@ -102,6 +105,10 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         let next = bus.mode != .expanded
         hub?.isPinned = next
         bus.setExpanded(next)
+    }
+
+    @objc private func toggleLiquidGlass() {
+        hub?.liquidGlassEnabled.toggle()
     }
 
     @objc private func toggleKeepAwake() {
