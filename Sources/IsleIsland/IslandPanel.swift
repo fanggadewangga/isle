@@ -111,7 +111,10 @@ public final class IslandPanel: NSPanel {
 
 @MainActor
 public final class IsleHubState: ObservableObject {
-    public static let expandedWidth: CGFloat = 672
+    public static let islandCoreWidth: CGFloat = 536
+    public static let satelliteWidth: CGFloat = 52
+    public static let satelliteGap: CGFloat = 10
+    public static let expandedTotalWidth: CGFloat = islandCoreWidth + (satelliteWidth * 2) + (satelliteGap * 2)
 
     public let registry: ModuleRegistry
     public let bus: IslandEventBus
@@ -174,8 +177,8 @@ public final class IsleHubState: ObservableObject {
         registry.setEnabled(true, for: monitor.id)
     }
 
-    /// Exact visible SwiftUI size for the current mode, accounting for hardware notch dimensions.
-    public var currentPanelSize: CGSize {
+    /// Size of the central Dynamic Island container itself (excluding external floating satellites).
+    public var islandCoreSize: CGSize {
         let notchH = max(placement.topClearHeight, 34)
         switch bus.mode {
         case .collapsed:
@@ -198,16 +201,25 @@ public final class IsleHubState: ObservableObject {
 
         case .expanded:
             let extraBanner: CGFloat = keyboardClean.isLocked ? 44 : 0
-            let height: CGFloat = (placement.hasPhysicalNotch ? (notchH + 322) : 338) + extraBanner
-            return CGSize(width: Self.expandedWidth, height: height)
+            let height: CGFloat = (placement.hasPhysicalNotch ? (notchH + 292) : 308) + extraBanner
+            return CGSize(width: Self.islandCoreWidth, height: height)
         }
     }
 
-    /// Maximum panel host window size needed to house all animated states without AppKit frame jitter.
+    /// Total interactive footprint (including external floating satellites when expanded) used by `IslandHoverController`.
+    public var currentPanelSize: CGSize {
+        let core = islandCoreSize
+        if bus.mode == .expanded {
+            return CGSize(width: Self.expandedTotalWidth, height: core.height)
+        }
+        return core
+    }
+
+    /// Maximum transparent host window size needed to house the island + external satellites without AppKit frame jitter.
     public var maxHostWindowSize: CGSize {
         let notchH = max(placement.topClearHeight, 34)
-        let maxH: CGFloat = placement.hasPhysicalNotch ? (notchH + 382) : 398
-        return CGSize(width: Self.expandedWidth + 24, height: maxH)
+        let maxH: CGFloat = placement.hasPhysicalNotch ? (notchH + 356) : 372
+        return CGSize(width: Self.expandedTotalWidth + 28, height: maxH)
     }
 }
 
@@ -243,7 +255,7 @@ public struct IslandRootView: View {
 
     private var activeAccent: Color {
         if keyboardClean.isLocked {
-            return IsleTheme.systemAccent
+            return IsleTheme.mediaAccent
         }
         return IsleTheme.accent(for: hub.activeTab)
     }
@@ -251,39 +263,66 @@ public struct IslandRootView: View {
     private var modeAnimation: Animation {
         switch bus.mode {
         case .expanded:
-            return .spring(duration: 0.44, bounce: 0.22)
+            return .spring(duration: 0.42, bounce: 0.20)
         case .hud:
-            return .spring(duration: 0.36, bounce: 0.16)
+            return .spring(duration: 0.34, bounce: 0.14)
         case .compact:
-            return .spring(duration: 0.36, bounce: 0.14)
+            return .spring(duration: 0.34, bounce: 0.12)
         case .collapsed:
-            return .spring(duration: 0.32, bounce: 0.06)
+            return .spring(duration: 0.30, bounce: 0.05)
         }
     }
 
     public var body: some View {
-        let size = hub.currentPanelSize
+        let coreSize = hub.islandCoreSize
         let isNotched = hub.placement.hasPhysicalNotch
         let earInset: CGFloat = isNotched ? topEarRadius : 0
+        let satelliteTopOffset: CGFloat = max(hub.placement.topClearHeight, 34) + 12
 
         VStack(spacing: 0) {
-            ZStack(alignment: .top) {
-                islandBackground(isNotched: isNotched)
+            // Outer Layout: [Left Floating Satellites]  <gap>  [Dynamic Island Container]  <gap>  [Right Floating Satellites]
+            HStack(alignment: .top, spacing: IsleHubState.satelliteGap) {
+                if bus.mode == .expanded {
+                    leftExternalSatellites
+                        .padding(.top, satelliteTopOffset)
+                        .transition(
+                            .asymmetric(
+                                insertion: .opacity.combined(with: .offset(x: 16)).combined(with: .scale(scale: 0.86)),
+                                removal: .opacity.combined(with: .offset(x: 12)).combined(with: .scale(scale: 0.86))
+                            )
+                        )
+                }
 
-                content
-                    .padding(.horizontal, earInset + 12)
-                    .padding(.bottom, bus.mode == .expanded ? 14 : 0)
-            }
-            .frame(width: size.width, height: size.height, alignment: .top)
-            .clipShape(islandClipShape(isNotched: isNotched))
-            .contentShape(Rectangle())
-            .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { providers in
-                handleFileDrop(providers)
+                // Central Dynamic Island Container (100% separate from external satellites)
+                ZStack(alignment: .top) {
+                    islandBackground(isNotched: isNotched)
+
+                    content
+                        .padding(.horizontal, earInset + 14)
+                        .padding(.bottom, bus.mode == .expanded ? 14 : 0)
+                }
+                .frame(width: coreSize.width, height: coreSize.height, alignment: .top)
+                .clipShape(islandClipShape(isNotched: isNotched))
+                .contentShape(Rectangle())
+                .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { providers in
+                    handleFileDrop(providers)
+                }
+
+                if bus.mode == .expanded {
+                    rightExternalSatellites
+                        .padding(.top, satelliteTopOffset)
+                        .transition(
+                            .asymmetric(
+                                insertion: .opacity.combined(with: .offset(x: -16)).combined(with: .scale(scale: 0.86)),
+                                removal: .opacity.combined(with: .offset(x: -12)).combined(with: .scale(scale: 0.86))
+                            )
+                        )
+                }
             }
             .animation(modeAnimation, value: bus.mode)
-            .animation(.spring(duration: 0.30, bounce: 0.16), value: hub.activeTab)
-            .animation(.spring(duration: 0.32, bounce: 0.14), value: keyboardClean.isLocked)
-            .animation(.easeInOut(duration: 0.24), value: hub.liquidGlassEnabled)
+            .animation(.spring(duration: 0.28, bounce: 0.14), value: hub.activeTab)
+            .animation(.spring(duration: 0.30, bounce: 0.12), value: keyboardClean.isLocked)
+            .animation(.easeInOut(duration: 0.20), value: hub.liquidGlassEnabled)
 
             Spacer(minLength: 0)
         }
@@ -304,8 +343,8 @@ public struct IslandRootView: View {
 
     private var bottomCornerRadius: CGFloat {
         switch bus.mode {
-        case .expanded: return 28
-        case .hud: return 19
+        case .expanded: return 26
+        case .hud: return 18
         default: return 15
         }
     }
@@ -370,8 +409,147 @@ public struct IslandRootView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
         case .expanded:
             expandedView
-                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
+                .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .top)))
         }
+    }
+
+    // MARK: - External Floating Shortcut Satellites (OUTSIDE Dynamic Island Container)
+
+    private var leftExternalSatellites: some View {
+        let pickedColor = monitor.lastPickedHex.flatMap { IsleTheme.color(fromHex: $0) }
+        return VStack(spacing: 8) {
+            externalSatelliteButton(
+                icon: shortcuts.dndActive ? "moon.fill" : "moon",
+                label: "DND",
+                active: shortcuts.dndActive,
+                accent: IsleTheme.cleanerAccent,
+                darkTextOnActive: false,
+                help: "Toggle Do Not Disturb (Focus)"
+            ) {
+                shortcuts.toggleDoNotDisturb()
+            }
+
+            externalSatelliteButton(
+                icon: keyboardClean.isLocked ? "lock.fill" : "keyboard",
+                label: "Clean",
+                active: keyboardClean.isLocked,
+                accent: IsleTheme.mediaAccent,
+                darkTextOnActive: false,
+                help: "Keyboard Clean Mode — lock keys to wipe MacBook"
+            ) {
+                keyboardClean.toggleLock(durationSeconds: 60)
+            }
+
+            externalSatelliteButton(
+                icon: "eyedropper",
+                label: "Color",
+                active: pickedColor != nil,
+                accent: pickedColor ?? IsleTheme.shelfSecondary,
+                darkTextOnActive: false,
+                help: "Color Picker — copy screen HEX to clipboard"
+            ) {
+                monitor.pickColorToClipboard()
+            }
+
+            externalSatelliteButton(
+                icon: shortcuts.isDarkMode ? "moon.stars.fill" : "sun.max.fill",
+                label: shortcuts.isDarkMode ? "Dark" : "Light",
+                active: false,
+                accent: IsleTheme.shelfAccent,
+                darkTextOnActive: false,
+                help: "Toggle macOS Dark / Light Mode"
+            ) {
+                shortcuts.toggleDarkMode()
+            }
+        }
+        .frame(width: IsleHubState.satelliteWidth)
+    }
+
+    private var rightExternalSatellites: some View {
+        let fanActive = !fanController.isAllAuto && !fanController.isFanlessMac
+        return VStack(spacing: 8) {
+            externalSatelliteButton(
+                icon: "fan.fill",
+                label: fanController.isFanlessMac ? "Temp" : "Fan",
+                active: fanActive,
+                accent: IsleTheme.shelfAccent,
+                darkTextOnActive: false,
+                help: "Fan Controller (Left / Right / Auto)"
+            ) {
+                withAnimation(.spring(duration: 0.28, bounce: 0.14)) {
+                    hub.activeTab = .system
+                }
+            }
+
+            externalSatelliteButton(
+                icon: monitor.keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
+                label: "Awake",
+                active: monitor.keepAwakeActive,
+                accent: IsleTheme.systemAccent,
+                darkTextOnActive: true,
+                help: "Keep Awake (prevent Mac sleep)"
+            ) {
+                monitor.toggleKeepAwake()
+            }
+
+            externalSatelliteButton(
+                icon: "lock.desktopcomputer",
+                label: "Lock",
+                active: false,
+                accent: IsleTheme.textPrimary,
+                darkTextOnActive: true,
+                help: "Lock Screen immediately"
+            ) {
+                shortcuts.lockScreen()
+            }
+
+            externalSatelliteButton(
+                icon: "camera.viewfinder",
+                label: "Shot",
+                active: false,
+                accent: IsleTheme.clipboardAccent,
+                darkTextOnActive: true,
+                help: "Interactive screenshot to clipboard"
+            ) {
+                shortcuts.captureScreenshotToClipboard()
+            }
+        }
+        .frame(width: IsleHubState.satelliteWidth)
+    }
+
+    private func externalSatelliteButton(
+        icon: String,
+        label: String,
+        active: Bool,
+        accent: Color,
+        darkTextOnActive: Bool,
+        help: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        let fgPrimary: Color = active ? (darkTextOnActive ? IsleTheme.islandBase : .white) : IsleTheme.textPrimary
+        let fgSecondary: Color = active ? (darkTextOnActive ? IsleTheme.islandBase.opacity(0.85) : .white.opacity(0.92)) : IsleTheme.textSecondary
+
+        return Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(fgPrimary)
+                Text(label)
+                    .font(IsleFont.micro)
+                    .foregroundStyle(fgSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(width: IsleHubState.satelliteWidth, height: 50)
+            .satelliteSurface(
+                cornerRadius: 14,
+                active: active,
+                accent: accent,
+                liquidGlass: hub.liquidGlassEnabled
+            )
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     // MARK: - Collapsed, Compact & Reactive Notch HUD
@@ -386,11 +564,12 @@ public struct IslandRootView: View {
                 Circle()
                     .fill(dotColor)
                     .frame(width: 6, height: 6)
-                    .shadow(color: dotColor.opacity(0.85), radius: 3)
                 if !hub.placement.hasPhysicalNotch {
                     Text("Isle")
                         .font(IsleFont.labelSemibold)
                         .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 } else {
                     Image(systemName: keyboardClean.isLocked ? "keyboard.badge.ellipsis" : (nowPlaying.isPlaying ? "music.note" : "sparkles"))
                         .font(.system(size: 10, weight: .semibold))
@@ -411,7 +590,9 @@ public struct IslandRootView: View {
                 }
                 Text("\(monitor.batteryPercent)%")
                     .font(IsleFont.valueMono)
-                    .foregroundStyle(IsleTheme.textPrimary.opacity(0.84))
+                    .foregroundStyle(IsleTheme.textPrimary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
@@ -430,6 +611,7 @@ public struct IslandRootView: View {
                     .font(IsleFont.captionBold)
                     .foregroundStyle(IsleTheme.textPrimary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -439,7 +621,7 @@ public struct IslandRootView: View {
 
             Text(label)
                 .font(IsleFont.caption)
-                .foregroundStyle(IsleTheme.textPrimary.opacity(0.88))
+                .foregroundStyle(IsleTheme.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -484,10 +666,11 @@ public struct IslandRootView: View {
                     .font(IsleFont.labelSemibold)
                     .foregroundStyle(IsleTheme.textPrimary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 Spacer(minLength: 8)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.14))
+                        Capsule().fill(IsleTheme.controlSurface)
                         Capsule()
                             .fill(hudColor)
                             .frame(width: max(4, geo.size.width * CGFloat(min(max(level, 0), 1))))
@@ -499,27 +682,28 @@ public struct IslandRootView: View {
         }
     }
 
-    // MARK: - Expanded Vorssaint-Style Orbital Control Center
+    // MARK: - Expanded Dynamic Island Center Container
 
     private var expandedView: some View {
         let topBarHeight = max(hub.placement.topClearHeight, 34)
         return VStack(spacing: 10) {
-            // Row 1: Notch-Split Header (Left Wing | Hardware Notch Space | Right Wing)
+            // Row 1: Notch-Split Header (Left Wing | Hardware Notch Clearance | Right Wing)
             HStack(spacing: 0) {
                 HStack(spacing: 7) {
                     Circle()
-                        .fill(IsleTheme.gradient(for: hub.activeTab))
+                        .fill(activeAccent)
                         .frame(width: 8, height: 8)
-                        .shadow(color: activeAccent.opacity(0.75), radius: 4)
                     Text("Isle")
                         .font(IsleFont.title)
                         .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     if keyboardClean.isLocked {
-                        badgePill(text: "Clean Mode", color: IsleTheme.mediaAccent)
+                        badgePill(text: "Clean", color: IsleTheme.mediaAccent)
                     } else if shortcuts.dndActive {
                         badgePill(text: "DND", color: IsleTheme.cleanerAccent)
                     } else if monitor.keepAwakeActive {
-                        badgePill(text: "Awake", color: IsleTheme.systemAccent)
+                        badgePill(text: "Awake", color: IsleTheme.systemAccent, darkText: true)
                     } else if nowPlaying.isPlaying {
                         badgePill(text: "Playing", color: IsleTheme.mediaAccent)
                     }
@@ -530,24 +714,26 @@ public struct IslandRootView: View {
                     Spacer().frame(width: hub.placement.centerClearWidth)
                 }
 
-                HStack(spacing: 7) {
-                    HStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    HStack(spacing: 3) {
                         Image(systemName: monitor.isCharging ? "battery.100.bolt" : "battery.75")
                             .font(.system(size: 10))
                             .foregroundStyle(monitor.isCharging ? IsleTheme.clipboardAccent : IsleTheme.textSecondary)
                         Text("\(monitor.batteryPercent)%")
                             .font(IsleFont.valueMono)
-                            .foregroundStyle(IsleTheme.textPrimary.opacity(0.84))
+                            .foregroundStyle(IsleTheme.textPrimary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.trailing, 2)
 
                     headerIconButton(
                         icon: hub.liquidGlassEnabled ? "drop.halffull" : "circle.fill",
                         active: hub.liquidGlassEnabled,
-                        activeColor: IsleTheme.shelfSecondary,
-                        help: hub.liquidGlassEnabled ? "Liquid Glass: ON (click for Obsidian)" : "Liquid Glass: OFF"
+                        activeColor: IsleTheme.shelfAccent,
+                        help: hub.liquidGlassEnabled ? "Liquid Glass: ON (click for Solid OLED)" : "Solid OLED Mode"
                     ) {
-                        withAnimation(.easeInOut(duration: 0.24)) {
+                        withAnimation(.easeInOut(duration: 0.20)) {
                             hub.liquidGlassEnabled.toggle()
                         }
                     }
@@ -575,169 +761,27 @@ public struct IslandRootView: View {
             }
             .frame(height: topBarHeight)
 
-            // Optional Prominent Keyboard Clean Mode Banner
+            // Prominent Keyboard Clean Mode Banner (only while locked)
             if keyboardClean.isLocked {
                 cleanModeActiveBanner
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
 
-            // Row 2: Vorssaint Orbital Layout — [Left Rail] [Center Container + Dual Sliders] [Right Rail]
-            HStack(alignment: .top, spacing: 10) {
-                leftOrbitalRail
+            // Row 2: Segmented 5-Tab Bar (100% 1-Line, Zero Wrapping)
+            segmentedTabBar
 
-                VStack(spacing: 9) {
-                    segmentedTabBar
+            // Row 3: Active Tab Content
+            tabBody
+                .id(hub.activeTab)
+                .transition(.asymmetric(
+                    insertion: .opacity.combined(with: .offset(y: 4)),
+                    removal: .opacity
+                ))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                    tabBody
-                        .id(hub.activeTab)
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: 4)),
-                            removal: .opacity
-                        ))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-                    // Persistent Reactive Dual Sliders (Volume & Brightness) across ALL tabs
-                    hardwareSlidersDock
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                rightOrbitalRail
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Row 4: Persistent Reactive Dual Sliders (Volume + Brightness)
+            hardwareSlidersDock
         }
-    }
-
-    // MARK: - Vorssaint Orbital Quick-Action Rails
-
-    private var leftOrbitalRail: some View {
-        let pickedColor = monitor.lastPickedHex.flatMap { IsleTheme.color(fromHex: $0) }
-        return VStack(spacing: 8) {
-            orbitalButton(
-                icon: shortcuts.dndActive ? "moon.fill" : "moon",
-                label: "DND",
-                active: shortcuts.dndActive,
-                accent: IsleTheme.cleanerAccent,
-                help: "Toggle Do Not Disturb (Focus)"
-            ) {
-                shortcuts.toggleDoNotDisturb()
-            }
-
-            orbitalButton(
-                icon: keyboardClean.isLocked ? "lock.fill" : "keyboard",
-                label: "Clean",
-                active: keyboardClean.isLocked,
-                accent: IsleTheme.mediaAccent,
-                help: "Keyboard Clean Mode — lock all keys to wipe laptop"
-            ) {
-                keyboardClean.toggleLock(durationSeconds: 60)
-            }
-
-            orbitalButton(
-                icon: "eyedropper",
-                label: "Color",
-                active: pickedColor != nil,
-                accent: pickedColor ?? IsleTheme.shelfSecondary,
-                help: "Pick screen color HEX to clipboard"
-            ) {
-                monitor.pickColorToClipboard()
-            }
-
-            orbitalButton(
-                icon: shortcuts.isDarkMode ? "moon.stars.fill" : "sun.max.fill",
-                label: shortcuts.isDarkMode ? "Dark" : "Light",
-                active: shortcuts.isDarkMode,
-                accent: IsleTheme.shelfAccent,
-                help: "Toggle macOS Dark / Light Appearance"
-            ) {
-                shortcuts.toggleDarkMode()
-            }
-        }
-        .frame(width: 60)
-    }
-
-    private var rightOrbitalRail: some View {
-        let fanActive = !fanController.isAllAuto && !fanController.isFanlessMac
-        return VStack(spacing: 8) {
-            orbitalButton(
-                icon: "fan.fill",
-                label: fanController.isFanlessMac ? "Temp" : fanController.primaryRPMText,
-                active: fanActive,
-                accent: IsleTheme.shelfSecondary,
-                help: "Open Fan Controller (Left / Right / Auto)"
-            ) {
-                withAnimation(.spring(duration: 0.30, bounce: 0.16)) {
-                    hub.activeTab = .system
-                }
-            }
-
-            orbitalButton(
-                icon: monitor.keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
-                label: "Awake",
-                active: monitor.keepAwakeActive,
-                accent: IsleTheme.systemAccent,
-                help: "Toggle Keep Awake (prevent Mac sleep)"
-            ) {
-                monitor.toggleKeepAwake()
-            }
-
-            orbitalButton(
-                icon: "lock.desktopcomputer",
-                label: "Lock",
-                active: false,
-                accent: IsleTheme.textPrimary,
-                help: "Lock Screen immediately"
-            ) {
-                shortcuts.lockScreen()
-            }
-
-            orbitalButton(
-                icon: "camera.viewfinder",
-                label: "Shot",
-                active: false,
-                accent: IsleTheme.clipboardAccent,
-                help: "Interactive screenshot to Clipboard"
-            ) {
-                shortcuts.captureScreenshotToClipboard()
-            }
-        }
-        .frame(width: 60)
-    }
-
-    private func orbitalButton(
-        icon: String,
-        label: String,
-        active: Bool,
-        accent: Color,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(active ? accent : IsleTheme.textPrimary.opacity(0.86))
-                Text(label)
-                    .font(IsleFont.micro)
-                    .foregroundStyle(active ? IsleTheme.textPrimary : IsleTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                if active {
-                    shape
-                        .fill(accent.opacity(0.20))
-                        .overlay(shape.stroke(accent.opacity(0.50), lineWidth: 0.9))
-                } else {
-                    shape
-                        .fill(IsleTheme.surfaceSubtle)
-                        .overlay(shape.stroke(IsleTheme.borderSubtle, lineWidth: 0.75))
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 
     // MARK: - Keyboard Clean Mode Active Banner
@@ -745,36 +789,42 @@ public struct IslandRootView: View {
     private var cleanModeActiveBanner: some View {
         HStack(spacing: 10) {
             Image(systemName: "keyboard.badge.ellipsis")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(IsleTheme.mediaAccent)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Keyboard Locked — Cleaning Mode (\(keyboardClean.remainingSeconds)s)")
+                Text("Keyboard Locked (\(keyboardClean.remainingSeconds)s)")
                     .font(IsleFont.labelSemibold)
                     .foregroundStyle(IsleTheme.textPrimary)
-                Text("Wipe keys safely • Click Unlock or press Esc 5× rapidly")
+                    .lineLimit(1)
+                Text("Click Unlock or press Esc 5× rapidly")
                     .font(IsleFont.caption)
                     .foregroundStyle(IsleTheme.textSecondary)
+                    .lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 6)
             Button {
                 keyboardClean.extendTimer(by: 30)
             } label: {
                 Text("+30s")
                     .font(IsleFont.captionBold)
                     .foregroundStyle(IsleTheme.textPrimary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.12), in: Capsule())
+                    .background(IsleTheme.controlSurface, in: Capsule())
             }
             .buttonStyle(.plain)
 
             Button {
                 keyboardClean.unlock()
             } label: {
-                Label("Unlock", systemImage: "lock.open.fill")
+                Text("Unlock")
                     .font(IsleFont.labelSemibold)
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 5)
                     .background(IsleTheme.mediaAccent, in: Capsule())
             }
@@ -784,10 +834,10 @@ public struct IslandRootView: View {
         .padding(.vertical, 7)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(IsleTheme.mediaAccent.opacity(0.16))
+                .fill(IsleTheme.cardSurface)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(IsleTheme.mediaAccent.opacity(0.45), lineWidth: 0.9)
+                        .stroke(IsleTheme.mediaAccent, lineWidth: 1.0)
                 )
         )
     }
@@ -795,7 +845,7 @@ public struct IslandRootView: View {
     // MARK: - Persistent Reactive Dual Sliders (Volume + Brightness)
 
     private var hardwareSlidersDock: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // Reactive CoreAudio Volume Slider
             HStack(spacing: 7) {
                 Button { hardware.toggleMute() } label: {
@@ -820,11 +870,13 @@ public struct IslandRootView: View {
                 Text(hardware.isMuted ? "Mute" : "\(Int((hardware.volume * 100).rounded()))%")
                     .font(IsleFont.valueMono)
                     .foregroundStyle(IsleTheme.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(width: 34, alignment: .trailing)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
+            .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
 
             // Reactive DisplayServices Brightness Slider
             HStack(spacing: 7) {
@@ -853,11 +905,13 @@ public struct IslandRootView: View {
                 Text(hardware.brightnessSupported ? "\(Int((hardware.brightness * 100).rounded()))%" : "N/A")
                     .font(IsleFont.valueMono)
                     .foregroundStyle(IsleTheme.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(width: 34, alignment: .trailing)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
+            .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
         }
     }
 
@@ -872,7 +926,7 @@ public struct IslandRootView: View {
         return "speaker.wave.3.fill"
     }
 
-    // MARK: - Header Controls & Segmented Tab Bar
+    // MARK: - Header Controls & Solid Segmented Tab Bar
 
     private func headerIconButton(
         icon: String,
@@ -884,14 +938,14 @@ public struct IslandRootView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(active ? activeColor : IsleTheme.textSecondary)
+                .foregroundStyle(active ? .white : IsleTheme.textSecondary)
                 .frame(width: 22, height: 22)
                 .background(
-                    active ? activeColor.opacity(0.18) : Color.white.opacity(0.07),
+                    active ? activeColor : IsleTheme.controlSurface,
                     in: Circle()
                 )
                 .overlay(
-                    Circle().stroke(active ? activeColor.opacity(0.4) : Color.white.opacity(0.08), lineWidth: 0.7)
+                    Circle().stroke(active ? Color.white.opacity(0.2) : IsleTheme.borderSubtle, lineWidth: 0.7)
                 )
         }
         .buttonStyle(.plain)
@@ -903,35 +957,33 @@ public struct IslandRootView: View {
             ForEach(IslandTab.allCases) { tab in
                 let active = hub.activeTab == tab
                 let tabColor = IsleTheme.accent(for: tab)
+                let darkText = (tab == .system || tab == .clipboard)
                 Button {
-                    withAnimation(.spring(duration: 0.30, bounce: 0.18)) {
+                    withAnimation(.spring(duration: 0.28, bounce: 0.16)) {
                         hub.activeTab = tab
                     }
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: tab.icon)
                             .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(active ? tabColor : IsleTheme.textSecondary)
+                            .foregroundStyle(active ? (darkText ? IsleTheme.islandBase : .white) : IsleTheme.textSecondary)
                         Text(tab.rawValue)
                             .font(active ? IsleFont.labelSemibold : IsleFont.label)
-                            .foregroundStyle(active ? IsleTheme.textPrimary : IsleTheme.textSecondary)
+                            .foregroundStyle(active ? (darkText ? IsleTheme.islandBase : .white) : IsleTheme.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         if tab == .shelf, !fileShelf.stagedFiles.isEmpty {
-                            countBadge(fileShelf.stagedFiles.count, color: tabColor)
+                            countBadge(fileShelf.stagedFiles.count, active: active, color: tabColor)
                         } else if tab == .clipboard, !clipboard.records.isEmpty {
-                            countBadge(min(clipboard.records.count, 99), color: tabColor)
+                            countBadge(min(clipboard.records.count, 99), active: active, color: tabColor)
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
                     .background {
                         if active {
-                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                .fill(tabColor.opacity(0.20))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .stroke(tabColor.opacity(0.48), lineWidth: 0.85)
-                                )
-                                .shadow(color: tabColor.opacity(0.22), radius: 8, y: 1)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(tabColor)
                                 .matchedGeometryEffect(id: "isle-active-tab", in: tabNamespace)
                         }
                     }
@@ -940,26 +992,29 @@ public struct IslandRootView: View {
             }
         }
         .padding(3)
-        .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
+        .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
     }
 
-    private func badgePill(text: String, color: Color) -> some View {
+    private func badgePill(text: String, color: Color, darkText: Bool = false) -> some View {
         Text(text)
             .font(IsleFont.micro)
-            .foregroundStyle(color)
+            .foregroundStyle(darkText ? IsleTheme.islandBase : .white)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 6.5)
             .padding(.vertical, 2)
-            .background(color.opacity(0.16), in: Capsule())
-            .overlay(Capsule().stroke(color.opacity(0.32), lineWidth: 0.6))
+            .background(color, in: Capsule())
     }
 
-    private func countBadge(_ count: Int, color: Color) -> some View {
+    private func countBadge(_ count: Int, active: Bool, color: Color) -> some View {
         Text("\(count)")
             .font(IsleFont.micro)
-            .foregroundStyle(color)
+            .foregroundStyle(active ? color : IsleTheme.textPrimary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 4.5)
             .padding(.vertical, 1)
-            .background(color.opacity(0.18), in: Capsule())
+            .background(active ? IsleTheme.islandBase.opacity(0.85) : IsleTheme.controlSurface, in: Capsule())
     }
 
     @ViewBuilder
@@ -981,74 +1036,61 @@ public struct IslandRootView: View {
     // MARK: - Media Tab
 
     private var mediaTabView: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 14) {
-                ZStack {
-                    if nowPlaying.isPlaying {
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .fill(IsleTheme.mediaAccent.opacity(0.36))
-                            .frame(width: 62, height: 62)
-                            .blur(radius: 12)
-                    }
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .fill(
-                            nowPlaying.isPlaying
-                                ? IsleTheme.gradient(for: .media)
-                                : LinearGradient(
-                                    colors: [Color.white.opacity(0.12), Color.white.opacity(0.05)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                        )
-                        .frame(width: 64, height: 64)
-                        .overlay(
-                            Image(systemName: nowPlaying.isPlaying ? "waveform" : "music.note")
-                                .font(.system(size: 22, weight: .semibold))
-                                .foregroundStyle(.white)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .stroke(Color.white.opacity(0.20), lineWidth: 0.75)
-                        )
-                }
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(nowPlaying.isPlaying ? IsleTheme.mediaAccent : IsleTheme.controlSurface)
+                    .frame(width: 60, height: 60)
+                    .overlay(
+                        Image(systemName: nowPlaying.isPlaying ? "waveform" : "music.note")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(.white)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(IsleTheme.borderStrong, lineWidth: 0.75)
+                    )
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(nowPlaying.trackTitle.isEmpty ? "Nothing Playing" : nowPlaying.trackTitle)
                         .font(IsleFont.title)
                         .foregroundStyle(IsleTheme.textPrimary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     Text(nowPlaying.artist.isEmpty ? "Play Spotify or Apple Music" : nowPlaying.artist)
                         .font(IsleFont.label)
                         .foregroundStyle(IsleTheme.textSecondary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                     badgePill(
-                        text: nowPlaying.sourceApp.isEmpty ? "Ready" : nowPlaying.sourceApp,
-                        color: nowPlaying.sourceApp.isEmpty ? IsleTheme.textSecondary : IsleTheme.mediaAccent
+                        text: nowPlaying.sourceApp.isEmpty ? "Standby" : nowPlaying.sourceApp,
+                        color: nowPlaying.sourceApp.isEmpty ? IsleTheme.controlSurface : IsleTheme.mediaAccent
                     )
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 8)
 
                 HStack(spacing: 8) {
-                    mediaControlButton(icon: "backward.fill", size: 12.5, filled: false) {
+                    mediaControlButton(icon: "backward.fill", size: 12, filled: false) {
                         nowPlaying.previousTrack()
                     }
                     mediaControlButton(icon: nowPlaying.isPlaying ? "pause.fill" : "play.fill", size: 15, filled: true) {
                         nowPlaying.playPause()
                     }
-                    mediaControlButton(icon: "forward.fill", size: 12.5, filled: false) {
+                    mediaControlButton(icon: "forward.fill", size: 12, filled: false) {
                         nowPlaying.nextTrack()
                     }
                 }
             }
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .isleCard(cornerRadius: 16, liquidGlass: hub.liquidGlassEnabled)
+            .isleCard(cornerRadius: 14, liquidGlass: hub.liquidGlassEnabled)
 
             if !shortcuts.statusHint.isEmpty || !keyboardClean.statusMessage.isEmpty {
                 Text(!keyboardClean.statusMessage.isEmpty ? keyboardClean.statusMessage : shortcuts.statusHint)
                     .font(IsleFont.caption)
                     .foregroundStyle(IsleTheme.systemAccent)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
         }
     }
@@ -1057,19 +1099,15 @@ public struct IslandRootView: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: size, weight: .semibold))
-                .foregroundStyle(filled ? .white : IsleTheme.textPrimary.opacity(0.9))
+                .foregroundStyle(.white)
                 .frame(width: filled ? 38 : 30, height: filled ? 38 : 30)
-                .background {
-                    if filled {
-                        Circle()
-                            .fill(IsleTheme.gradient(for: .media))
-                            .shadow(color: IsleTheme.mediaAccent.opacity(0.42), radius: 8, y: 2)
-                    } else {
-                        Circle()
-                            .fill(Color.white.opacity(0.09))
-                            .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 0.7))
-                    }
-                }
+                .background(
+                    filled ? IsleTheme.mediaAccent : IsleTheme.controlSurface,
+                    in: Circle()
+                )
+                .overlay(
+                    Circle().stroke(filled ? Color.white.opacity(0.2) : IsleTheme.borderSubtle, lineWidth: 0.75)
+                )
         }
         .buttonStyle(.plain)
     }
@@ -1080,31 +1118,29 @@ public struct IslandRootView: View {
         Group {
             if fileShelf.stagedFiles.isEmpty {
                 VStack(spacing: 6) {
-                    ZStack {
-                        Circle()
-                            .fill(IsleTheme.shelfAccent.opacity(0.18))
-                            .frame(width: 40, height: 40)
-                        Image(systemName: "tray.and.arrow.down.fill")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(IsleTheme.gradient(for: .shelf))
-                    }
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(IsleTheme.shelfAccent)
                     Text("Drop files anywhere onto the Isle notch")
                         .font(IsleFont.bodyMedium)
                         .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
                     Text("Stage files across Spaces or send immediately via AirDrop")
                         .font(IsleFont.caption)
                         .foregroundStyle(IsleTheme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .strokeBorder(
-                            hub.isDropTargeted ? IsleTheme.shelfAccent : Color.white.opacity(0.14),
+                            hub.isDropTargeted ? IsleTheme.shelfAccent : IsleTheme.borderStrong,
                             style: StrokeStyle(lineWidth: 1.2, dash: [6, 5])
                         )
                         .background(
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(hub.isDropTargeted ? IsleTheme.shelfAccent.opacity(0.14) : IsleTheme.surfaceSubtle)
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(IsleTheme.cardSurface)
                         )
                 )
             } else {
@@ -1116,18 +1152,13 @@ public struct IslandRootView: View {
                                     Image(systemName: IsleTheme.fileIcon(for: url))
                                         .font(.system(size: 13))
                                         .foregroundStyle(IsleTheme.shelfSecondary)
-                                        .frame(width: 20)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(url.lastPathComponent)
-                                            .font(IsleFont.label)
-                                            .foregroundStyle(IsleTheme.textPrimary)
-                                            .lineLimit(1)
-                                        Text(url.deletingLastPathComponent().lastPathComponent)
-                                            .font(IsleFont.caption)
-                                            .foregroundStyle(IsleTheme.textTertiary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
+                                        .frame(width: 18)
+                                    Text(url.lastPathComponent)
+                                        .font(IsleFont.label)
+                                        .foregroundStyle(IsleTheme.textPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
                                     Button { fileShelf.remove(url) } label: {
                                         Image(systemName: "xmark.circle.fill")
                                             .font(.system(size: 12))
@@ -1135,7 +1166,7 @@ public struct IslandRootView: View {
                                     }
                                     .buttonStyle(.plain)
                                 }
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 10)
                                 .padding(.vertical, 7)
                                 .isleCard(cornerRadius: 10, liquidGlass: hub.liquidGlassEnabled)
                             }
@@ -1148,13 +1179,15 @@ public struct IslandRootView: View {
                         } label: {
                             VStack(spacing: 5) {
                                 Image(systemName: "airplayaudio")
-                                    .font(.system(size: 17, weight: .semibold))
+                                    .font(.system(size: 16, weight: .semibold))
                                 Text("AirDrop (\(fileShelf.stagedFiles.count))")
                                     .font(IsleFont.labelSemibold)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(IsleTheme.gradient(for: .shelf), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                            .background(IsleTheme.shelfAccent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(.plain)
 
@@ -1164,13 +1197,15 @@ public struct IslandRootView: View {
                             Text("Clear")
                                 .font(IsleFont.label)
                                 .foregroundStyle(IsleTheme.textSecondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 7)
                                 .isleCard(cornerRadius: 10, liquidGlass: hub.liquidGlassEnabled)
                         }
                         .buttonStyle(.plain)
                     }
-                    .frame(width: 118)
+                    .frame(width: 112)
                 }
             }
         }
@@ -1213,12 +1248,14 @@ public struct IslandRootView: View {
                             .font(.system(size: 10))
                         Text("CleanURL")
                             .font(IsleFont.captionBold)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    .foregroundStyle(clipboard.cleanURLEnabled ? .black : IsleTheme.textSecondary)
+                    .foregroundStyle(clipboard.cleanURLEnabled ? IsleTheme.islandBase : IsleTheme.textSecondary)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 6)
                     .background(
-                        clipboard.cleanURLEnabled ? IsleTheme.clipboardAccent : IsleTheme.surfaceElevated,
+                        clipboard.cleanURLEnabled ? IsleTheme.clipboardAccent : IsleTheme.controlSurface,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                     )
                 }
@@ -1243,13 +1280,16 @@ public struct IslandRootView: View {
                         VStack(spacing: 4) {
                             Text("Clipboard history is empty")
                                 .font(IsleFont.bodyMedium)
-                                .foregroundStyle(IsleTheme.textPrimary.opacity(0.8))
-                            Text("Copy text anywhere — indexed locally in Rust SQLite & strips UTM trackers.")
+                                .foregroundStyle(IsleTheme.textPrimary)
+                                .lineLimit(1)
+                            Text("Copy text anywhere — stored locally in Rust SQLite with CleanURL.")
                                 .font(IsleFont.caption)
                                 .foregroundStyle(IsleTheme.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 22)
+                        .padding(.top, 20)
                     } else {
                         ForEach(clipboard.records) { rec in
                             let isURL = rec.content.hasPrefix("http://") || rec.content.hasPrefix("https://")
@@ -1266,14 +1306,17 @@ public struct IslandRootView: View {
                                         .font(IsleFont.label)
                                         .foregroundStyle(IsleTheme.textPrimary)
                                         .lineLimit(1)
-                                    Spacer()
+                                        .truncationMode(.tail)
+                                    Spacer(minLength: 6)
                                     if let app = rec.sourceApp {
                                         Text(app)
                                             .font(IsleFont.micro)
-                                            .foregroundStyle(IsleTheme.clipboardAccent)
-                                            .padding(.horizontal, 6)
+                                            .foregroundStyle(IsleTheme.textPrimary)
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .padding(.horizontal, 6.5)
                                             .padding(.vertical, 2)
-                                            .background(IsleTheme.clipboardAccent.opacity(0.14), in: Capsule())
+                                            .background(IsleTheme.controlSurface, in: Capsule())
                                     }
                                 }
                                 .padding(.horizontal, 10)
@@ -1306,17 +1349,20 @@ public struct IslandRootView: View {
                 Button {
                     cleaner.scanSelectedApp()
                 } label: {
-                    Label("Scan", systemImage: "magnifyingglass")
-                        .font(IsleFont.labelSemibold)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
-                        .background(
-                            cleaner.selectedApp == nil
-                                ? AnyShapeStyle(Color.white.opacity(0.16))
-                                : AnyShapeStyle(IsleTheme.gradient(for: .cleaner)),
-                            in: Capsule()
-                        )
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .semibold))
+                        Text("Scan")
+                            .font(IsleFont.labelSemibold)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        cleaner.selectedApp == nil ? IsleTheme.controlSurface : IsleTheme.cleanerAccent,
+                        in: Capsule()
+                    )
                 }
                 .buttonStyle(.plain)
                 .disabled(cleaner.selectedApp == nil)
@@ -1324,17 +1370,21 @@ public struct IslandRootView: View {
                 if !cleaner.candidates.isEmpty {
                     Text(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))
                         .font(IsleFont.valueMono)
-                        .foregroundStyle(IsleTheme.cleanerAccent)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3.5)
-                        .background(IsleTheme.cleanerAccent.opacity(0.15), in: Capsule())
+                        .background(IsleTheme.controlSurface, in: Capsule())
 
                     Button {
                         cleaner.moveAllCandidatesToTrash()
                     } label: {
-                        Label("Trash", systemImage: "trash.fill")
+                        Text("Trash")
                             .font(IsleFont.labelSemibold)
                             .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5.5)
                             .background(IsleTheme.mediaAccent, in: Capsule())
@@ -1347,19 +1397,24 @@ public struct IslandRootView: View {
                 Text(cleaner.statusMessage)
                     .font(IsleFont.caption)
                     .foregroundStyle(IsleTheme.cleanerAccent)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
 
             if cleaner.candidates.isEmpty {
                 VStack(spacing: 4) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 16))
-                        .foregroundStyle(IsleTheme.cleanerAccent.opacity(0.85))
+                        .foregroundStyle(IsleTheme.cleanerAccent)
                     Text("Safe Rust App Leftover Scanner")
                         .font(IsleFont.bodyMedium)
-                        .foregroundStyle(IsleTheme.textPrimary.opacity(0.85))
+                        .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
                     Text("Scans ~/Library caches via allowlist and moves items safely to Trash.")
                         .font(IsleFont.caption)
                         .foregroundStyle(IsleTheme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -1369,18 +1424,23 @@ public struct IslandRootView: View {
                             HStack(spacing: 8) {
                                 Text(item.category)
                                     .font(IsleFont.micro)
-                                    .foregroundStyle(IsleTheme.cleanerAccent)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                                     .padding(.horizontal, 6.5)
                                     .padding(.vertical, 2)
-                                    .background(IsleTheme.cleanerAccent.opacity(0.15), in: Capsule())
+                                    .background(IsleTheme.cleanerAccent, in: Capsule())
                                 Text(URL(fileURLWithPath: item.path).lastPathComponent)
                                     .font(IsleFont.label)
                                     .foregroundStyle(IsleTheme.textPrimary)
                                     .lineLimit(1)
-                                Spacer()
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 6)
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file))
                                     .font(IsleFont.valueMono)
                                     .foregroundStyle(IsleTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
@@ -1399,7 +1459,6 @@ public struct IslandRootView: View {
         let cpuRatio = min(monitor.loadAverage1m / Double(max(ProcessInfo.processInfo.processorCount, 1)), 1.0)
 
         return VStack(alignment: .leading, spacing: 8) {
-            // Compact Telemetry Row
             HStack(spacing: 8) {
                 compactStatBox(
                     icon: monitor.isCharging ? "battery.100.bolt" : "battery.75",
@@ -1417,22 +1476,23 @@ public struct IslandRootView: View {
                 )
                 compactStatBox(
                     icon: "cpu",
-                    title: fanController.cpuTempCelsius.map { String(format: "CPU • %.0f°C", $0) } ?? "CPU Load",
+                    title: fanController.cpuTempCelsius.map { String(format: "CPU %.0f°C", $0) } ?? "CPU Load",
                     value: String(format: "%.2f", monitor.loadAverage1m),
                     progress: cpuRatio,
                     accent: cpuRatio > 0.8 ? IsleTheme.mediaAccent : IsleTheme.cleanerAccent
                 )
             }
 
-            // Independent Left / Right / Auto SMC Fan Controller Card
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 6) {
                     Image(systemName: "fan.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(IsleTheme.shelfSecondary)
-                    Text("Fan Controller (Left / Right / Auto)")
+                    Text("Fan Control")
                         .font(IsleFont.labelSemibold)
                         .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                     Spacer()
                     if !fanController.fans.isEmpty {
                         Button {
@@ -1440,11 +1500,13 @@ public struct IslandRootView: View {
                         } label: {
                             Text("All Auto")
                                 .font(IsleFont.micro)
-                                .foregroundStyle(fanController.isAllAuto ? .black : IsleTheme.textPrimary)
+                                .foregroundStyle(fanController.isAllAuto ? IsleTheme.islandBase : IsleTheme.textPrimary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(
-                                    fanController.isAllAuto ? IsleTheme.clipboardAccent : Color.white.opacity(0.12),
+                                    fanController.isAllAuto ? IsleTheme.clipboardAccent : IsleTheme.controlSurface,
                                     in: Capsule()
                                 )
                         }
@@ -1455,11 +1517,13 @@ public struct IslandRootView: View {
                 if fanController.isFanlessMac || fanController.fans.isEmpty {
                     Text(
                         fanController.isFanlessMac
-                            ? "Fanless Mac detected — passive thermal monitoring active."
+                            ? "Fanless Mac — passive thermal monitoring active."
                             : "Reading AppleSMC fan sensors..."
                     )
                     .font(IsleFont.caption)
                     .foregroundStyle(IsleTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .padding(.vertical, 4)
                 } else {
                     ForEach(fanController.fans) { fan in
@@ -1472,11 +1536,12 @@ public struct IslandRootView: View {
                         .font(IsleFont.caption)
                         .foregroundStyle(IsleTheme.systemAccent)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .isleCard(cornerRadius: 13, liquidGlass: hub.liquidGlassEnabled)
+            .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
         }
     }
 
@@ -1485,12 +1550,16 @@ public struct IslandRootView: View {
             Text(fan.name)
                 .font(IsleFont.captionBold)
                 .foregroundStyle(IsleTheme.textPrimary)
-                .frame(width: 62, alignment: .leading)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: 60, alignment: .leading)
 
             Text("\(Int(fan.actualRPM.rounded())) RPM")
                 .font(IsleFont.valueMono)
                 .foregroundStyle(IsleTheme.shelfSecondary)
-                .frame(width: 64, alignment: .trailing)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(width: 66, alignment: .trailing)
 
             Slider(
                 value: Binding(
@@ -1513,11 +1582,13 @@ public struct IslandRootView: View {
             } label: {
                 Text(fan.mode == .auto ? "Auto" : "Manual")
                     .font(IsleFont.micro)
-                    .foregroundStyle(fan.mode == .manual ? .black : IsleTheme.textSecondary)
+                    .foregroundStyle(fan.mode == .manual ? IsleTheme.islandBase : IsleTheme.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(width: 48)
                     .padding(.vertical, 3)
                     .background(
-                        fan.mode == .manual ? IsleTheme.systemAccent : Color.white.opacity(0.10),
+                        fan.mode == .manual ? IsleTheme.systemAccent : IsleTheme.controlSurface,
                         in: Capsule()
                     )
             }
@@ -1541,15 +1612,16 @@ public struct IslandRootView: View {
                     .font(IsleFont.caption)
                     .foregroundStyle(IsleTheme.textSecondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
             Text(value)
                 .font(IsleFont.metric)
                 .foregroundStyle(IsleTheme.textPrimary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .fixedSize(horizontal: true, vertical: false)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.10))
+                    Capsule().fill(IsleTheme.controlSurface)
                     Capsule()
                         .fill(accent)
                         .frame(width: max(4, geo.size.width * CGFloat(min(max(progress, 0), 1))))
@@ -1560,7 +1632,7 @@ public struct IslandRootView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
+        .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
