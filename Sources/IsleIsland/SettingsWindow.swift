@@ -113,11 +113,17 @@ public struct IsleSettingsRootView: View {
         case "now-playing": return "music.note"
         case "hardware-control": return "slider.horizontal.3"
         case "liquid-glass": return "drop.halffull"
+        case "timer-pomodoro": return "timer"
+        case "downloads-watcher": return "arrow.down.circle.fill"
+        case "audio-output-switcher": return "airplayaudio"
+        case "mute-microphone": return "mic.slash.fill"
         case "homebrew-manager": return "mug.fill"
         case "env-manager": return "key.horizontal.fill"
         case "port-manager": return "network"
         case "system-monitor": return "cpu"
         case "disks-monitor": return "internaldrive.fill"
+        case "network-usb": return "wifi"
+        case "window-layout": return "macwindow.on.rectangle"
         case "fan-controller": return "fan.fill"
         case "clipboard": return "doc.on.clipboard"
         case "file-shelf": return "tray.and.arrow.down"
@@ -127,6 +133,7 @@ public struct IsleSettingsRootView: View {
         case "quit-apps": return "xmark.app"
         case "screen-ocr": return "text.viewfinder"
         case "scratchpad": return "note.text"
+        case "camera-preview": return "camera.fill"
         default: return "gearshape"
         }
     }
@@ -421,6 +428,20 @@ private struct FeatureDetailRouterView: View {
                 }
 
                 switch featureID {
+                case "timer-pomodoro":
+                    TimerDetailSettingsView(timerDownloads: hub.timerDownloads)
+                case "downloads-watcher":
+                    DownloadsDetailSettingsView(timerDownloads: hub.timerDownloads)
+                case "audio-output-switcher":
+                    AudioOutputDetailSettingsView(audioWindow: hub.audioWindow)
+                case "mute-microphone":
+                    MicMuteDetailSettingsView(audioWindow: hub.audioWindow)
+                case "network-usb":
+                    NetworkUSBDetailSettingsView(cameraSensors: hub.cameraSensors)
+                case "window-layout":
+                    WindowLayoutDetailSettingsView(audioWindow: hub.audioWindow)
+                case "camera-preview":
+                    CameraMirrorDetailSettingsView(cameraSensors: hub.cameraSensors)
                 case "homebrew-manager":
                     HomebrewDetailSettingsView(homebrew: hub.homebrew)
                 case "env-manager":
@@ -1328,6 +1349,344 @@ private struct ScratchpadDetailSettingsView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .stroke(IsleTheme.borderSubtle, lineWidth: 1.0)
                 )
+        }
+    }
+}
+
+// MARK: - Additional Vorssaint Feature Detail Pages
+
+private struct TimerDetailSettingsView: View {
+    @ObservedObject var timerDownloads: TimerAndDownloadsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Countdown / Pomodoro Card
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Focus Timer (Live in Dynamic Island)")
+                            .font(IsleFont.title)
+                            .foregroundStyle(IsleTheme.textPrimary)
+                        Text(TimerFormatter.format(seconds: timerDownloads.timerRemainingSeconds))
+                            .font(.system(size: 32, weight: .bold).monospacedDigit())
+                            .foregroundStyle(timerDownloads.timerActive ? IsleTheme.systemAccent : IsleTheme.textPrimary)
+                    }
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Button(timerDownloads.timerActive ? "Pause" : "Start") {
+                            if timerDownloads.timerActive {
+                                timerDownloads.pauseTimer()
+                            } else {
+                                timerDownloads.resumeTimer()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(IsleTheme.systemAccent)
+
+                        Button("Reset") { timerDownloads.stopTimer() }
+                            .buttonStyle(.bordered)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    ForEach([("5m Break", 5), ("15m Sprint", 15), ("25m Pomodoro", 25), ("45m Deep Work", 45)], id: \.1) { label, mins in
+                        Button(label) {
+                            timerDownloads.startTimer(minutes: mins, label: label)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+            }
+            .padding(16)
+            .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            // Stopwatch Card
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Stopwatch")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                    Text(TimerFormatter.format(seconds: timerDownloads.stopwatchElapsedSeconds))
+                        .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(IsleTheme.shelfSecondary)
+                }
+                Spacer()
+                Button(timerDownloads.stopwatchActive ? "Pause" : "Start Stopwatch") {
+                    timerDownloads.toggleStopwatch()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(IsleTheme.shelfAccent)
+
+                Button("Reset") { timerDownloads.stopStopwatch() }
+                    .buttonStyle(.bordered)
+            }
+            .padding(16)
+            .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+}
+
+private struct DownloadsDetailSettingsView: View {
+    @ObservedObject var timerDownloads: TimerAndDownloadsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Recent files in ~/Downloads")
+                    .font(IsleFont.title)
+                    .foregroundStyle(IsleTheme.textPrimary)
+                Spacer()
+                Button("Refresh") { timerDownloads.refreshDownloads() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            VStack(spacing: 6) {
+                ForEach(timerDownloads.recentDownloads) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: IsleTheme.fileIcon(for: item.url))
+                            .foregroundStyle(IsleTheme.shelfSecondary)
+                        Text(item.name)
+                            .font(IsleFont.body)
+                            .foregroundStyle(IsleTheme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer()
+                        Text(ByteCountFormatter.string(fromByteCount: item.byteSize, countStyle: .file))
+                            .font(IsleFont.valueMono)
+                            .foregroundStyle(IsleTheme.textSecondary)
+                        Button("Finder") { timerDownloads.revealInFinder(item.url) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        Button("AirDrop") { timerDownloads.airDropFile(item.url) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        Button { timerDownloads.trashDownload(item.url) } label: {
+                            Image(systemName: "trash").foregroundStyle(IsleTheme.mediaAccent)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(10)
+                    .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+        }
+        .onAppear { timerDownloads.refreshDownloads() }
+    }
+}
+
+private struct AudioOutputDetailSettingsView: View {
+    @ObservedObject var audioWindow: AudioAndWindowModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button("Cycle Next Output") { audioWindow.cycleNextOutputDevice() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IsleTheme.shelfAccent)
+                Button("Refresh Devices") { audioWindow.refreshAudioDevices() }
+                    .buttonStyle(.bordered)
+            }
+
+            VStack(spacing: 6) {
+                ForEach(audioWindow.outputDevices) { dev in
+                    HStack {
+                        Image(systemName: dev.isDefault ? "speaker.wave.2.fill" : "speaker.wave.2")
+                            .foregroundStyle(dev.isDefault ? IsleTheme.clipboardAccent : IsleTheme.textSecondary)
+                        Text(dev.name)
+                            .font(IsleFont.bodyMedium)
+                            .foregroundStyle(IsleTheme.textPrimary)
+                        Spacer()
+                        if dev.isDefault {
+                            Text("Active")
+                                .font(IsleFont.micro)
+                                .foregroundStyle(IsleTheme.islandBase)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(IsleTheme.clipboardAccent, in: Capsule())
+                        } else {
+                            Button("Select") { audioWindow.selectOutputDevice(dev.id) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    }
+                    .padding(10)
+                    .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+        }
+        .onAppear { audioWindow.refreshAudioDevices() }
+    }
+}
+
+private struct MicMuteDetailSettingsView: View {
+    @ObservedObject var audioWindow: AudioAndWindowModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Image(systemName: audioWindow.isMicMuted ? "mic.slash.fill" : "mic.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(audioWindow.isMicMuted ? IsleTheme.mediaAccent : IsleTheme.clipboardAccent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(audioWindow.isMicMuted ? "Microphone is Muted" : "Microphone is Live")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                    Text("Controls the macOS default input device globally across Zoom, Meet, and Discord.")
+                        .font(IsleFont.label)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                }
+                Spacer()
+                Button(audioWindow.isMicMuted ? "Unmute Mic" : "Mute Mic") {
+                    audioWindow.toggleMicMute()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(audioWindow.isMicMuted ? IsleTheme.clipboardAccent : IsleTheme.mediaAccent)
+            }
+            .padding(14)
+            .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            if !audioWindow.statusMessage.isEmpty {
+                Text(audioWindow.statusMessage)
+                    .font(IsleFont.label)
+                    .foregroundStyle(IsleTheme.systemAccent)
+            }
+        }
+        .onAppear { audioWindow.refreshMicMuteState() }
+    }
+}
+
+private struct NetworkUSBDetailSettingsView: View {
+    @ObservedObject var cameraSensors: CameraAndSensorsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Download")
+                        .font(IsleFont.caption)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                    Text(NetworkSpeedFormatter.format(bytesPerSecond: cameraSensors.downloadBytesPerSec))
+                        .font(.system(size: 18, weight: .bold).monospacedDigit())
+                        .foregroundStyle(IsleTheme.clipboardAccent)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Upload")
+                        .font(IsleFont.caption)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                    Text(NetworkSpeedFormatter.format(bytesPerSecond: cameraSensors.uploadBytesPerSec))
+                        .font(.system(size: 18, weight: .bold).monospacedDigit())
+                        .foregroundStyle(IsleTheme.shelfSecondary)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                Button("Sample Now") { cameraSensors.sampleNetworkAndUSB() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IsleTheme.shelfAccent)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Connected USB Peripherals (\(cameraSensors.usbDevices.count))")
+                    .font(IsleFont.title)
+                    .foregroundStyle(IsleTheme.textPrimary)
+                if cameraSensors.usbDevices.isEmpty {
+                    Text("No external USB peripherals detected.")
+                        .font(IsleFont.label)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                } else {
+                    ForEach(cameraSensors.usbDevices) { dev in
+                        HStack {
+                            Image(systemName: "cable.connector").foregroundStyle(IsleTheme.shelfSecondary)
+                            Text(dev.name).font(IsleFont.body).foregroundStyle(IsleTheme.textPrimary)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                }
+            }
+        }
+        .onAppear { cameraSensors.sampleNetworkAndUSB() }
+    }
+}
+
+private struct WindowLayoutDetailSettingsView: View {
+    @ObservedObject var audioWindow: AudioAndWindowModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Quick Window Snap Presets (applies to the active non-Isle window via Accessibility)")
+                .font(IsleFont.label)
+                .foregroundStyle(IsleTheme.textSecondary)
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                ForEach(WindowSnapPreset.allCases) { preset in
+                    Button {
+                        audioWindow.snapFrontmostWindow(preset)
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: preset.icon)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(IsleTheme.shelfAccent)
+                            Text(preset.rawValue)
+                                .font(IsleFont.labelSemibold)
+                                .foregroundStyle(IsleTheme.textPrimary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(IsleTheme.borderSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !audioWindow.statusMessage.isEmpty {
+                Text(audioWindow.statusMessage)
+                    .font(IsleFont.label)
+                    .foregroundStyle(IsleTheme.systemAccent)
+            }
+        }
+    }
+}
+
+private struct CameraMirrorDetailSettingsView: View {
+    @ObservedObject var cameraSensors: CameraAndSensorsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Floating Camera Mirror")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                    Text("Quickly check framing before a call. Camera turns off immediately when you close the mirror.")
+                        .font(IsleFont.label)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                }
+                Spacer()
+                Button(cameraSensors.isMirrorOpen ? "Close Mirror" : "Open Camera Mirror") {
+                    cameraSensors.toggleCameraMirror()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(cameraSensors.isMirrorOpen ? IsleTheme.mediaAccent : IsleTheme.shelfAccent)
+            }
+            .padding(14)
+            .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            if !cameraSensors.cameraStatusMessage.isEmpty {
+                Text(cameraSensors.cameraStatusMessage)
+                    .font(IsleFont.label)
+                    .foregroundStyle(IsleTheme.systemAccent)
+            }
         }
     }
 }

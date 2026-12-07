@@ -4,7 +4,9 @@ import IsleCore
 public enum FeatureCategory: String, CaseIterable, Identifiable, Sendable {
     case dynamicIsland = "Dynamic Island"
     case developer = "Developer"
+    case sound = "Sound"
     case systemMonitor = "System monitor"
+    case windows = "Windows"
     case clipboardAndFiles = "Clipboard and files"
     case tools = "Tools"
 
@@ -14,7 +16,9 @@ public enum FeatureCategory: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .dynamicIsland: return "rectangle.topthird.inset.filled"
         case .developer: return "terminal.fill"
+        case .sound: return "speaker.wave.2.fill"
         case .systemMonitor: return "chart.xyaxis.line"
+        case .windows: return "macwindow.on.rectangle"
         case .clipboardAndFiles: return "doc.on.clipboard"
         case .tools: return "wrench.and.screwdriver"
         }
@@ -97,6 +101,40 @@ public enum FeatureCatalog {
             hasDetailPage: true,
             backedModuleID: nil
         ),
+        IsleFeatureDescriptor(
+            id: "timer-pomodoro",
+            title: "Timer & Stopwatch",
+            subtitle: "Focus timers and a live stopwatch displayed right in the Dynamic Island",
+            category: .dynamicIsland,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "timer-pomodoro"
+        ),
+        IsleFeatureDescriptor(
+            id: "downloads-watcher",
+            title: "Downloads",
+            subtitle: "See recent files arriving in ~/Downloads with 1-click Reveal, AirDrop, or Trash",
+            category: .dynamicIsland,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "timer-pomodoro"
+        ),
+
+        // Sound
+        IsleFeatureDescriptor(
+            id: "audio-output-switcher",
+            title: "Output Switcher",
+            subtitle: "Switch or cycle sound output devices (Speakers, AirPods, HDMI) in one click",
+            category: .sound,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "audio-window-tools"
+        ),
+        IsleFeatureDescriptor(
+            id: "mute-microphone",
+            title: "Mute Microphone",
+            subtitle: "Mute or unmute your default system microphone from anywhere with HUD feedback",
+            category: .sound,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "audio-window-tools"
+        ),
 
         // Developer
         IsleFeatureDescriptor(
@@ -143,6 +181,24 @@ public enum FeatureCatalog {
             backedModuleID: "dev-tools"
         ),
         IsleFeatureDescriptor(
+            id: "network-usb",
+            title: "Network & USB Devices",
+            subtitle: "Check live download/upload speed and connected external USB peripherals",
+            category: .systemMonitor,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "network-usb-camera"
+        ),
+
+        // Windows
+        IsleFeatureDescriptor(
+            id: "window-layout",
+            title: "Window Layout",
+            subtitle: "Snap the active window to Left Half, Right Half, Maximize, Center, Top, or Bottom",
+            category: .windows,
+            runtimeCost: .permissions,
+            backedModuleID: "audio-window-tools"
+        ),
+        IsleFeatureDescriptor(
             id: "fan-controller",
             title: "Fan Control",
             subtitle: "Control Left & Right Mac fans manually or Auto with 88°C thermal fail-safe",
@@ -177,6 +233,15 @@ public enum FeatureCatalog {
             category: .clipboardAndFiles,
             runtimeCost: .nothingAtRest,
             backedModuleID: "file-shelf"
+        ),
+        IsleFeatureDescriptor(
+            id: "paste-plain-text",
+            title: "Paste as Plain Text",
+            subtitle: "Strip rich formatting (RTF/HTML) from your clipboard in one click",
+            category: .clipboardAndFiles,
+            runtimeCost: .nothingAtRest,
+            hasDetailPage: false,
+            backedModuleID: "timer-pomodoro"
         ),
 
         // Tools
@@ -227,6 +292,14 @@ public enum FeatureCatalog {
             category: .tools,
             runtimeCost: .nothingAtRest,
             backedModuleID: "dev-tools"
+        ),
+        IsleFeatureDescriptor(
+            id: "camera-preview",
+            title: "Camera Preview",
+            subtitle: "Open a floating camera mirror before meetings — camera shuts off immediately on close",
+            category: .tools,
+            runtimeCost: .permissions,
+            backedModuleID: "network-usb-camera"
         ),
         IsleFeatureDescriptor(
             id: "color-picker",

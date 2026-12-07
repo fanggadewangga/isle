@@ -105,6 +105,21 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(
             NSMenuItem(title: "Copy Text from Screen (OCR)", action: #selector(runScreenOCR), keyEquivalent: "o")
         )
+        menu.addItem(
+            NSMenuItem(title: "Timer & Stopwatch…", action: #selector(openTimer), keyEquivalent: "t")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Mute / Unmute Microphone", action: #selector(toggleMicMute), keyEquivalent: "m")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Cycle Audio Output", action: #selector(cycleAudioOutput), keyEquivalent: "")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Camera Mirror", action: #selector(toggleCameraMirror), keyEquivalent: "")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Strip Clipboard Formatting (Plain Text)", action: #selector(stripClipboardFormatting), keyEquivalent: "")
+        )
         menu.addItem(.separator())
         menu.addItem(
             NSMenuItem(title: "Expand / Collapse Isle", action: #selector(toggleIsland), keyEquivalent: "i")
@@ -184,6 +199,26 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func runScreenOCR() {
         hub?.devTools.captureAndRecognizeText()
+    }
+
+    @objc private func openTimer() {
+        settingsController?.open(initialSection: .feature("timer-pomodoro"))
+    }
+
+    @objc private func toggleMicMute() {
+        hub?.audioWindow.toggleMicMute()
+    }
+
+    @objc private func cycleAudioOutput() {
+        hub?.audioWindow.cycleNextOutputDevice()
+    }
+
+    @objc private func toggleCameraMirror() {
+        hub?.cameraSensors.toggleCameraMirror()
+    }
+
+    @objc private func stripClipboardFormatting() {
+        hub?.timerDownloads.stripClipboardFormatting()
     }
 
     @objc private func toggleIsland() {

@@ -142,6 +142,9 @@ public final class IsleHubState: ObservableObject {
     public let envManager: EnvManagerModule
     public let portProcess: PortProcessModule
     public let devTools: DevToolsModule
+    public let timerDownloads: TimerAndDownloadsModule
+    public let audioWindow: AudioAndWindowModule
+    public let cameraSensors: CameraAndSensorsModule
 
     @Published public var activeTab: IslandTab = .media
     @Published public var placement: IslandPlacement
@@ -179,6 +182,9 @@ public final class IsleHubState: ObservableObject {
         self.envManager = EnvManagerModule()
         self.portProcess = PortProcessModule()
         self.devTools = DevToolsModule(bus: bus)
+        self.timerDownloads = TimerAndDownloadsModule(bus: bus)
+        self.audioWindow = AudioAndWindowModule(bus: bus)
+        self.cameraSensors = CameraAndSensorsModule()
 
         registry.register(nowPlaying)
         registry.register(hardware)
@@ -193,6 +199,9 @@ public final class IsleHubState: ObservableObject {
         registry.register(envManager)
         registry.register(portProcess)
         registry.register(devTools)
+        registry.register(timerDownloads)
+        registry.register(audioWindow)
+        registry.register(cameraSensors)
 
         // True zero-load: start ONLY installed features persisted by the user
         features.syncRegistry()
