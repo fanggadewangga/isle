@@ -263,7 +263,7 @@ public final class IsleHubState: ObservableObject {
             return CGSize(width: 316, height: 46)
         case .expanded:
             let extraBanner: CGFloat = keyboardClean.isLocked ? 44 : 0
-            let height: CGFloat = (placement.hasPhysicalNotch ? (notchH + 292) : 308) + extraBanner
+            let height: CGFloat = (placement.hasPhysicalNotch ? (notchH + 270) : 284) + extraBanner
             return CGSize(width: Self.islandCoreWidth, height: height)
         }
     }
@@ -757,13 +757,9 @@ private struct ExpandedIslandBodyView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            ExpandedHeaderView(
-                hub: hub,
-                monitor: hub.monitor,
-                nowPlaying: hub.nowPlaying,
-                shortcuts: hub.shortcuts,
-                keyboardClean: keyboardClean
-            )
+            // Pure hardware notch clearance — zero header clutter
+            Spacer()
+                .frame(height: hub.placement.hasPhysicalNotch ? hub.placement.topClearHeight : 8)
 
             if keyboardClean.isLocked {
                 CleanModeBannerView(keyboardClean: keyboardClean)
@@ -845,119 +841,6 @@ private struct ExpandedIslandBodyView: View {
                 liquidGlass: hub.liquidGlassEnabled
             )
         }
-    }
-}
-
-private struct ExpandedHeaderView: View {
-    @ObservedObject var hub: IsleHubState
-    @ObservedObject var monitor: SystemMonitorModule
-    @ObservedObject var nowPlaying: NowPlayingModule
-    @ObservedObject var shortcuts: QuickShortcutsModule
-    @ObservedObject var keyboardClean: KeyboardCleanModule
-
-    var body: some View {
-        let topBarHeight = max(hub.placement.topClearHeight, 34)
-        let accent = keyboardClean.isLocked ? IsleTheme.mediaAccent : IsleTheme.accent(for: hub.activeTab)
-
-        HStack(spacing: 0) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 8, height: 8)
-                Text("Isle")
-                    .font(IsleFont.title)
-                    .foregroundStyle(IsleTheme.textPrimary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                if keyboardClean.isLocked {
-                    IsleBadgePill(text: "Clean", color: IsleTheme.mediaAccent)
-                } else if shortcuts.dndActive {
-                    IsleBadgePill(text: "DND", color: IsleTheme.cleanerAccent)
-                } else if monitor.keepAwakeActive {
-                    IsleBadgePill(text: "Awake", color: IsleTheme.systemAccent, darkText: true)
-                } else if nowPlaying.isPlaying {
-                    IsleBadgePill(text: "Playing", color: IsleTheme.mediaAccent)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if hub.placement.hasPhysicalNotch {
-                Spacer().frame(width: hub.placement.centerClearWidth)
-            }
-
-            HStack(spacing: 6) {
-                HStack(spacing: 3) {
-                    Image(systemName: monitor.isCharging ? "battery.100.bolt" : "battery.75")
-                        .font(.system(size: 10))
-                        .foregroundStyle(monitor.isCharging ? IsleTheme.clipboardAccent : IsleTheme.textSecondary)
-                    Text("\(monitor.batteryPercent)%")
-                        .font(IsleFont.valueMono)
-                        .foregroundStyle(IsleTheme.textPrimary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .padding(.trailing, 2)
-
-                headerButton(
-                    icon: "gearshape.fill",
-                    active: false,
-                    activeColor: IsleTheme.shelfAccent,
-                    help: "Open Isle Settings & Dynamic Feature Store (⌘,)"
-                ) {
-                    hub.openSettings(.catalog)
-                }
-
-                headerButton(
-                    icon: hub.liquidGlassEnabled ? "drop.halffull" : "circle.fill",
-                    active: hub.liquidGlassEnabled,
-                    activeColor: IsleTheme.shelfAccent,
-                    help: hub.liquidGlassEnabled ? "Liquid Glass: ON (click for Solid OLED)" : "Solid OLED Mode"
-                ) {
-                    hub.liquidGlassEnabled.toggle()
-                }
-
-                headerButton(
-                    icon: hub.isPinned ? "pin.fill" : "pin",
-                    active: hub.isPinned,
-                    activeColor: IsleTheme.systemAccent,
-                    help: hub.isPinned ? "Unpin Isle" : "Pin Isle open"
-                ) {
-                    hub.isPinned.toggle()
-                }
-
-                headerButton(
-                    icon: "chevron.up",
-                    active: false,
-                    activeColor: IsleTheme.textPrimary,
-                    help: "Collapse Isle (Esc)"
-                ) {
-                    hub.isPinned = false
-                    hub.bus.setExpanded(false)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-        .frame(height: topBarHeight)
-    }
-
-    private func headerButton(
-        icon: String,
-        active: Bool,
-        activeColor: Color,
-        help: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(active ? .white : IsleTheme.textSecondary)
-                .frame(width: 22, height: 22)
-                .background(active ? activeColor : IsleTheme.controlSurface, in: Circle())
-                .overlay(Circle().stroke(active ? Color.white.opacity(0.2) : IsleTheme.borderSubtle, lineWidth: 0.7))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 }
 
