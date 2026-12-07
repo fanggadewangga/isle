@@ -88,7 +88,13 @@ stateDiagram-v2
 
 | Module | Status | Description | Permissions Required |
 | --- | --- | --- | --- |
-| **Dynamic Island Shell (Liquid Glass)** | ✅ Ready | Notch-safe split-wing `NotchShape`, hover-to-expand, Vorssaint orbital rails, native macOS Liquid Glass | None |
+| **Dynamic Feature Store & Full Settings** | ✅ Ready | Vorssaint-style Install/Uninstall zero-load Feature Store, 4 Starter Bundles, and full detail Settings window | None |
+| **Homebrew Manager** | ✅ Ready | Inspect installed formulae/casks, check outdated packages, 1-click upgrade, uninstall & `brew cleanup` | None |
+| **Environment Variables Manager** | ✅ Ready | Safely manage `~/.zshrc`, `~/.zshenv`, or project `.env` files with secret masking, managed blocks & `.isle.bak` | None |
+| **Port Manager & Kill Process** | ✅ Ready | Inspect active TCP listening ports (`lsof`) & processes, terminate/force-kill stuck servers in 1 click | None |
+| **Copy Text from Screen (OCR) & QR** | ✅ Ready | Extract text or QR codes from any screen region locally using Apple `Vision.framework` | Screen Recording (native) |
+| **Quit Apps, Scratchpad & Disks** | ✅ Ready | Review & quit running apps safely, local `0600` scratchpad notes, and mounted disk monitor with Eject | None |
+| **Dynamic Island Shell (Liquid Glass)** | ✅ Ready | Notch-safe split-wing `NotchShape`, hover-to-expand, outside floating shortcut satellites, lightweight Liquid Glass | None |
 | **Reactive Volume & Brightness HUD** | ✅ Ready | Real-time CoreAudio HAL volume/mute + `DisplayServices` brightness sliders synced with keyboard keys | None |
 | **Now Playing** | ✅ Ready | Apple Music / Spotify playback controls & compact pill track status | Automation (opt-in) |
 | **Quick Control Shortcuts** | ✅ Ready | 1-click Do Not Disturb (Focus), Dark/Light Mode, Lock Screen, Screenshot to Clipboard, Color Picker | Optional (Shortcuts/Automation) |
