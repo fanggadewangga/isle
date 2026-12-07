@@ -24,5 +24,7 @@
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Isle uses your camera only when you explicitly open the floating Camera Mirror preview.</string>
 </dict>
 </plist>
