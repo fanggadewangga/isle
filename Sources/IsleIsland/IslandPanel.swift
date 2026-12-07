@@ -146,6 +146,7 @@ public final class IsleHubState: ObservableObject {
     @Published public var activeTab: IslandTab = .media
     @Published public var placement: IslandPlacement
     @Published public var isPinned: Bool = false
+    @Published public var isHoveringNotch: Bool = false
     @Published public var isDropTargeted: Bool = false
     @Published public var isEditingSearch: Bool = false
     @Published public var liquidGlassEnabled: Bool = true
@@ -233,14 +234,19 @@ public final class IsleHubState: ObservableObject {
         switch bus.mode {
         case .collapsed:
             if placement.hasPhysicalNotch {
+                if isHoveringNotch {
+                    return CGSize(width: placement.notchRect.width + 28, height: placement.notchRect.height + 7)
+                }
                 return CGSize(width: placement.notchRect.width, height: placement.notchRect.height)
             }
-            return CGSize(width: 140, height: 6)
+            return isHoveringNotch ? CGSize(width: 170, height: 14) : CGSize(width: 140, height: 6)
         case .compact:
+            let extraW: CGFloat = isHoveringNotch ? 16 : 0
+            let extraH: CGFloat = isHoveringNotch ? 4 : 0
             if placement.hasPhysicalNotch {
-                return CGSize(width: placement.centerClearWidth + 220, height: notchH)
+                return CGSize(width: placement.centerClearWidth + 220 + extraW, height: notchH + extraH)
             }
-            return CGSize(width: 300, height: 34)
+            return CGSize(width: 300 + extraW, height: 34 + extraH)
         case .hud:
             if placement.hasPhysicalNotch {
                 return CGSize(width: max(340, placement.centerClearWidth + 132), height: notchH + 44)
@@ -296,8 +302,8 @@ public struct IslandRootView: View {
         switch bus.mode {
         case .expanded: return 12
         case .hud: return 10
-        case .compact: return 8
-        case .collapsed: return 6
+        case .compact: return isHoveringNotch ? 9 : 8
+        case .collapsed: return isHoveringNotch ? 8 : 6
         }
     }
 
@@ -305,10 +311,12 @@ public struct IslandRootView: View {
         switch bus.mode {
         case .expanded: return 24
         case .hud: return 18
-        case .compact: return 12
-        case .collapsed: return 10
+        case .compact: return isHoveringNotch ? 14 : 12
+        case .collapsed: return isHoveringNotch ? 13 : 10
         }
     }
+
+    private var isHoveringNotch: Bool { hub.isHoveringNotch }
 
     public var body: some View {
         let coreSize = hub.islandCoreSize
@@ -346,6 +354,7 @@ public struct IslandRootView: View {
                 }
             }
             .animation(modeAnimation, value: bus.mode)
+            .animation(.spring(duration: 0.24, bounce: 0.18), value: hub.isHoveringNotch)
             .animation(.spring(duration: 0.26, bounce: 0.10), value: keyboardClean.isLocked)
 
             Spacer(minLength: 0)
@@ -368,6 +377,7 @@ public struct IslandRootView: View {
         }()
 
         let isCollapsed = (bus.mode == .collapsed)
+        let shouldHide = isCollapsed && !hub.isHoveringNotch
 
         if isNotched {
             let shape = NotchShape(topCornerRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
@@ -387,7 +397,7 @@ public struct IslandRootView: View {
             }
             .frame(width: size.width, height: size.height, alignment: .top)
             .clipShape(shape)
-            .opacity(isCollapsed ? 0 : 1)
+            .opacity(shouldHide ? 0 : 1)
             .contentShape(Rectangle())
             .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { handleFileDrop($0) }
         } else {
@@ -408,7 +418,7 @@ public struct IslandRootView: View {
             }
             .frame(width: size.width, height: size.height, alignment: .top)
             .clipShape(shape)
-            .opacity(isCollapsed ? 0 : 1)
+            .opacity(shouldHide ? 0 : 1)
             .contentShape(Rectangle())
             .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { handleFileDrop($0) }
         }
@@ -418,9 +428,14 @@ public struct IslandRootView: View {
     private var modeContent: some View {
         switch bus.mode {
         case .collapsed:
-            // Completely hidden behind the hardware notch when no media/HUD is active.
+            // Hidden behind notch at rest; subtly peeks on hover and expands fully when tapped/clicked.
             Color.clear
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    hub.isHoveringNotch = false
+                    bus.setExpanded(true)
+                }
         case let .compact(label):
             CompactPillView(
                 hub: hub,

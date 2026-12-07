@@ -89,6 +89,7 @@ public final class IslandHoverController {
         }
 
         if hub.bus.mode == .expanded {
+            if hub.isHoveringNotch { hub.isHoveringNotch = false }
             let keepOpenRect = currentVisibleRect.insetBy(dx: -18, dy: -18)
             if keepOpenRect.contains(point)
                 || hub.isPinned
@@ -123,27 +124,28 @@ public final class IslandHoverController {
             collapseTask = nil
             if triggerRect.contains(point) {
                 if isDragging {
+                    // Dragging files onto the notch still opens Shelf immediately for effortless drop
                     expandTask?.cancel()
                     expandTask = nil
+                    if hub.isHoveringNotch { hub.isHoveringNotch = false }
                     hub.activeTab = .shelf
                     hub.bus.setExpanded(true)
                     if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
-                } else if expandTask == nil {
-                    expandTask = Task { @MainActor [weak self] in
-                        try? await Task.sleep(nanoseconds: 100_000_000)
-                        guard !Task.isCancelled, let self, let panel = self.panel else { return }
-                        let latestPoint = NSEvent.mouseLocation
-                        let latestTrigger = NotchGeometry.hoverTriggerRect(from: self.hub.placement)
-                        if latestTrigger.contains(latestPoint) {
-                            self.hub.bus.setExpanded(true)
-                            if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
-                        }
-                        self.expandTask = nil
+                } else {
+                    // Vorssaint-style hover peek: expand slightly on hover; user clicks to open fully
+                    if !hub.isHoveringNotch {
+                        hub.isHoveringNotch = true
+                    }
+                    if panel.ignoresMouseEvents {
+                        panel.ignoresMouseEvents = false
                     }
                 }
             } else {
                 expandTask?.cancel()
                 expandTask = nil
+                if hub.isHoveringNotch {
+                    hub.isHoveringNotch = false
+                }
             }
         }
     }
