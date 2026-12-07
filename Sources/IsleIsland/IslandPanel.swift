@@ -121,7 +121,7 @@ public final class IslandPanel: NSPanel {
 
 @MainActor
 public final class IsleHubState: ObservableObject {
-    public static let islandCoreWidth: CGFloat = 536
+    public static let islandCoreWidth: CGFloat = 596
     public static let satelliteWidth: CGFloat = 52
     public static let satelliteGap: CGFloat = 10
     public static let expandedTotalWidth: CGFloat = islandCoreWidth + (satelliteWidth * 2) + (satelliteGap * 2)
@@ -806,7 +806,7 @@ private struct ExpandedIslandBodyView: View {
         VStack(spacing: 10) {
             // Pure hardware notch clearance — zero header clutter
             Spacer()
-                .frame(height: hub.placement.hasPhysicalNotch ? hub.placement.topClearHeight : 8)
+                .frame(height: hub.placement.hasPhysicalNotch ? (hub.placement.topClearHeight + 4) : 10)
 
             if keyboardClean.isLocked {
                 CleanModeBannerView(keyboardClean: keyboardClean)
@@ -955,7 +955,7 @@ private struct SegmentedTabBarView: View {
     let tabNamespace: Namespace.ID
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             ForEach(hub.visibleTabs) { tab in
                 let active = hub.activeTab == tab
                 let tabColor = IsleTheme.accent(for: tab)
@@ -965,9 +965,9 @@ private struct SegmentedTabBarView: View {
                         hub.activeTab = tab
                     }
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Image(systemName: tab.icon)
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(active ? (darkText ? IsleTheme.islandBase : .white) : IsleTheme.textSecondary)
                         Text(tab.rawValue)
                             .font(active ? IsleFont.labelSemibold : IsleFont.label)
@@ -980,11 +980,13 @@ private struct SegmentedTabBarView: View {
                             countBadge(min(clipboard.records.count, 99), active: active, color: tabColor)
                         }
                     }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
                     .background {
                         if active {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
                                 .fill(tabColor)
                                 .matchedGeometryEffect(id: "isle-active-tab", in: tabNamespace)
                         }
@@ -994,8 +996,8 @@ private struct SegmentedTabBarView: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(3)
-        .isleCard(cornerRadius: 11, liquidGlass: hub.liquidGlassEnabled)
+        .padding(4)
+        .isleCard(cornerRadius: 12, liquidGlass: hub.liquidGlassEnabled)
     }
 
     private func countBadge(_ count: Int, active: Bool, color: Color) -> some View {
@@ -1004,8 +1006,8 @@ private struct SegmentedTabBarView: View {
             .foregroundStyle(active ? color : IsleTheme.textPrimary)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 4.5)
-            .padding(.vertical, 1)
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 1.5)
             .background(active ? IsleTheme.islandBase.opacity(0.85) : IsleTheme.controlSurface, in: Capsule())
     }
 }
