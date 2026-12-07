@@ -57,6 +57,12 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
             NSMenuItem(title: "Toggle Keep Awake", action: #selector(toggleKeepAwake), keyEquivalent: "k")
         )
         menu.addItem(
+            NSMenuItem(title: "Keyboard Clean Mode", action: #selector(toggleKeyboardClean), keyEquivalent: "l")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Reset Fans to Auto", action: #selector(resetFansAuto), keyEquivalent: "")
+        )
+        menu.addItem(
             NSMenuItem(title: "Color Picker", action: #selector(openColorPicker), keyEquivalent: "c")
         )
         menu.addItem(.separator())
@@ -115,12 +121,27 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         hub?.monitor.toggleKeepAwake()
     }
 
+    @objc private func toggleKeyboardClean() {
+        hub?.keyboardClean.toggleLock(durationSeconds: 60)
+    }
+
+    @objc private func resetFansAuto() {
+        hub?.fanController.resetAllFansToAuto(allowAdminPrompt: true)
+    }
+
     @objc private func openColorPicker() {
         hub?.monitor.pickColorToClipboard()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        hub?.keyboardClean.unlock()
+        hub?.fanController.resetAllFansToAuto(allowAdminPrompt: false)
+    }
+
     @objc private func quitApp() {
         hoverController?.stop()
+        hub?.keyboardClean.unlock()
+        hub?.fanController.resetAllFansToAuto(allowAdminPrompt: false)
         registry.stopAll()
         NSApp.terminate(nil)
     }
@@ -186,12 +207,57 @@ private func runSelfTest() -> Int32 {
     return 0
 }
 
+/// Elevated one-shot AppleSMC fan write entry point invoked via `--smc-write <fan|all> <auto|manual> <rpm>`.
+private func runSMCWriteCLI(arguments: [String]) -> Int32 {
+    guard let flagIdx = arguments.firstIndex(of: "--smc-write"),
+          arguments.count >= flagIdx + 4
+    else {
+        fputs("Usage: Isle --smc-write <fanIndex|all> <auto|manual> <rpm>\n", stderr)
+        return 2
+    }
+    let targetArg = arguments[flagIdx + 1]
+    let modeArg = arguments[flagIdx + 2].lowercased()
+    let rpmArg = Double(arguments[flagIdx + 3]) ?? 0
+    let mode: FanControlMode = modeArg == "manual" ? .manual : .auto
+
+    let client = AppleSMCClient()
+    guard client.open() else {
+        fputs("FAIL: Could not open AppleSMC service\n", stderr)
+        return 1
+    }
+    defer { client.close() }
+
+    if targetArg == "all" {
+        let count = Int((client.readNumber("FNum") ?? 0).rounded())
+        guard count > 0 else { return 0 }
+        var allOK = true
+        for idx in 0..<min(count, 4) {
+            let minR = client.readNumber("F\(idx)Mn") ?? 1200
+            let maxR = client.readNumber("F\(idx)Mx") ?? 6000
+            let clamped = FanSafetyPolicy.clampRPM(rpmArg, minRPM: minR, maxRPM: maxR)
+            if !client.applyFanSetting(fanIndex: idx, mode: mode, targetRPM: clamped) {
+                allOK = false
+            }
+        }
+        return allOK ? 0 : 1
+    } else if let idx = Int(targetArg), idx >= 0, idx < 4 {
+        let minR = client.readNumber("F\(idx)Mn") ?? 1200
+        let maxR = client.readNumber("F\(idx)Mx") ?? 6000
+        let clamped = FanSafetyPolicy.clampRPM(rpmArg, minRPM: minR, maxRPM: maxR)
+        return client.applyFanSetting(fanIndex: idx, mode: mode, targetRPM: clamped) ? 0 : 1
+    }
+    return 2
+}
+
 @main
 struct IsleEntry {
     @MainActor
     static func main() {
         if CommandLine.arguments.contains("--self-test") {
             exit(runSelfTest())
+        }
+        if CommandLine.arguments.contains("--smc-write") {
+            exit(runSMCWriteCLI(arguments: CommandLine.arguments))
         }
         let app = NSApplication.shared
         let delegate = IsleAppDelegate()

@@ -79,7 +79,12 @@ public final class IslandHoverController {
 
         if hub.bus.mode == .expanded {
             let keepOpenRect = currentVisibleRect.insetBy(dx: -18, dy: -18)
-            if keepOpenRect.contains(point) || hub.isPinned || hub.isDropTargeted || hub.isEditingSearch {
+            if keepOpenRect.contains(point)
+                || hub.isPinned
+                || hub.isDropTargeted
+                || hub.isEditingSearch
+                || hub.keyboardClean.isLocked
+            {
                 collapseTask?.cancel()
                 collapseTask = nil
             } else if collapseTask == nil {
@@ -94,7 +99,8 @@ public final class IslandHoverController {
                     if !latestKeepOpen.contains(latestPoint),
                        !self.hub.isPinned,
                        !self.hub.isDropTargeted,
-                       !self.hub.isEditingSearch
+                       !self.hub.isEditingSearch,
+                       !self.hub.keyboardClean.isLocked
                     {
                         self.hub.bus.setExpanded(false)
                     }
