@@ -1668,6 +1668,20 @@ private struct SystemTabView: View {
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                     Spacer()
+                    if fanController.hasPendingChanges {
+                        Button { fanController.applyStagedChanges() } label: {
+                            Text(fanController.isApplyingSMC ? "Applying..." : "Apply")
+                                .font(IsleFont.micro)
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3)
+                                .background(IsleTheme.shelfAccent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(fanController.isApplyingSMC)
+                    }
                     if !fanController.fans.isEmpty {
                         Button { fanController.resetAllFansToAuto(allowAdminPrompt: true) } label: {
                             Text("All Auto")
@@ -1680,6 +1694,7 @@ private struct SystemTabView: View {
                                 .background(fanController.isAllAuto ? IsleTheme.clipboardAccent : IsleTheme.controlSurface, in: Capsule())
                         }
                         .buttonStyle(.plain)
+                        .disabled(fanController.isApplyingSMC)
                     }
                 }
 
@@ -1723,9 +1738,9 @@ private struct SystemTabView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(width: 60, alignment: .leading)
 
-            Text("\(Int(fan.actualRPM.rounded())) RPM")
+            Text("\(Int((fan.mode == .manual ? fan.targetRPM : fan.actualRPM).rounded())) RPM")
                 .font(IsleFont.valueMono)
-                .foregroundStyle(IsleTheme.shelfSecondary)
+                .foregroundStyle(fan.mode == .manual ? IsleTheme.systemAccent : IsleTheme.shelfSecondary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(width: 66, alignment: .trailing)
@@ -1736,14 +1751,14 @@ private struct SystemTabView: View {
                 tint: fan.mode == .manual ? IsleTheme.systemAccent : IsleTheme.shelfSecondary
             ) { rpm in
                 let snapped = (rpm / 100.0).rounded() * 100.0
-                fanController.setManualSpeed(fanID: fan.id, rpm: snapped)
+                fanController.stageManualSpeed(fanID: fan.id, rpm: snapped)
             }
 
             Button {
                 if fan.mode == .manual {
-                    fanController.setFanAuto(fanID: fan.id)
+                    fanController.stageFanAuto(fanID: fan.id)
                 } else {
-                    fanController.setManualSpeed(fanID: fan.id, rpm: (fan.minRPM + fan.maxRPM) * 0.55)
+                    fanController.stageManualSpeed(fanID: fan.id, rpm: (fan.minRPM + fan.maxRPM) * 0.55)
                 }
             } label: {
                 Text(fan.mode == .auto ? "Auto" : "Manual")

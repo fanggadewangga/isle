@@ -275,7 +275,26 @@ public final class AppleSMCClient: @unchecked Sendable {
         return kr == kIOReturnSuccess && output.result == 0
     }
 
-    /// Applies Auto or Manual RPM directly via AppleSMC (handles both Apple Silicon `F{i}Md`/`Ftst` and Intel `FS! `).
+    /// Decodes SMC `F{i}Md` byte across Intel (0=Auto, 1=Manual) and M3/M4 Apple Silicon (3=System Auto, 1=Manual).
+    public static func decodeFanMode(_ rawValue: Double) -> FanControlMode {
+        Int(rawValue.rounded()) == 1 ? .manual : .auto
+    }
+
+    /// Parses batch spec like `0:manual:3500,1:auto:0` or `all:auto:0`.
+    public static func parseBatchSpec(_ spec: String) -> [(fanIndex: Int?, mode: FanControlMode, rpm: Double)] {
+        spec.split(separator: ",").compactMap { entry in
+            let parts = entry.split(separator: ":")
+            guard parts.count == 3 else { return nil }
+            let idx: Int? = parts[0] == "all" ? nil : Int(parts[0])
+            if parts[0] != "all", idx == nil { return nil }
+            let mode: FanControlMode = parts[1].lowercased() == "manual" ? .manual : .auto
+            let rpm = Double(parts[2]) ?? 0
+            return (idx, mode, rpm)
+        }
+    }
+
+    /// Applies Auto or Manual RPM directly via AppleSMC.
+    /// On M3/M4 Apple Silicon, asserts `Ftst = 1` and retries `F{i}Md = 1` while `thermalmonitord` yields control.
     public func applyFanSetting(fanIndex: Int, mode: FanControlMode, targetRPM: Double) -> Bool {
         guard open() else { return false }
         let modeKey = "F\(fanIndex)Md"
@@ -283,26 +302,49 @@ public final class AppleSMCClient: @unchecked Sendable {
 
         switch mode {
         case .auto:
-            // Try Apple Silicon per-fan mode key first, then Intel force-bitmask fallback
-            let okMode = writeNumber(modeKey, value: 0)
-            if okMode {
-                _ = writeNumber("Ftst", value: 0)
-                return true
-            }
+            // On M3/M4, clearing Ftst=0 lets thermalmonitord resume System Auto (mode 3/0).
+            _ = writeNumber("Ftst", value: 0)
+            let okZero = writeNumber(modeKey, value: 0)
+            if okZero { return true }
+            // Some M3/M4 firmwares use mode 3 for System Auto
+            if writeNumber(modeKey, value: 3) { return true }
             if let currentMask = readNumber("FS! ") {
                 let cleared = Int(currentMask) & ~(1 << fanIndex)
                 return writeNumber("FS! ", value: Double(cleared))
             }
+            // If Ftst=0 succeeded and current mode already reads Auto, treat as success
+            if let cur = readNumber(modeKey), Self.decodeFanMode(cur) == .auto {
+                return true
+            }
             return false
 
         case .manual:
-            // On M2/M3/M4 Apple Silicon, writing Ftst=1 unlocks thermalmonitord manual override when privileged
+            // Step 1: Signal firmware & thermalmonitord to unlock manual fan override (M2/M3/M4)
             _ = writeNumber("Ftst", value: 1)
-            let okMode = writeNumber(modeKey, value: 1)
-            let okTarget = writeNumber(targetKey, value: targetRPM)
-            if okMode && okTarget {
-                return true
+
+            // Step 2: Retry F{i}Md = 1 for up to ~2.0s while thermalmonitord yields exclusive hold
+            var modeAccepted = false
+            for attempt in 0..<20 {
+                if writeNumber(modeKey, value: 1) {
+                    modeAccepted = true
+                    break
+                }
+                if attempt == 5 || attempt == 12 {
+                    _ = writeNumber("Ftst", value: 1)
+                }
+                usleep(100_000) // 100ms
             }
+
+            if modeAccepted {
+                if writeNumber(targetKey, value: targetRPM) {
+                    return true
+                }
+                // Brief retry on target write
+                usleep(100_000)
+                return writeNumber(targetKey, value: targetRPM)
+            }
+
+            // Intel SMC fallback (`FS! ` bitmask)
             if let currentMask = readNumber("FS! ") {
                 let updated = Int(currentMask) | (1 << fanIndex)
                 if writeNumber("FS! ", value: Double(updated)) {
@@ -340,12 +382,16 @@ public final class FanControllerModule: ObservableObject, IsleModule {
     @Published public private(set) var fans: [FanChannelState] = []
     @Published public private(set) var cpuTempCelsius: Double?
     @Published public private(set) var isFanlessMac: Bool = false
+    @Published public private(set) var isApplyingSMC: Bool = false
+    @Published public private(set) var hasPendingChanges: Bool = false
     @Published public private(set) var statusMessage: String = ""
 
     private weak var bus: IslandEventBus?
     private let smc = AppleSMCClient()
     private var pollTask: Task<Void, Never>?
     private var sleepObserver: NSObjectProtocol?
+    /// Locally staged target RPMs / modes while user drags sliders (applied in 1 single prompt on Apply).
+    private var stagedOverrides: [Int: (mode: FanControlMode, rpm: Double)] = [:]
 
     public init(bus: IslandEventBus? = nil) {
         self.bus = bus
@@ -423,7 +469,7 @@ public final class FanControllerModule: ObservableObject, IsleModule {
                     let maxR = max(minR + 500, client.readNumber("F\(idx)Mx") ?? 6000)
                     let target = client.readNumber("F\(idx)Tg") ?? actual
                     let modeVal = client.readNumber("F\(idx)Md") ?? 0
-                    let mode: FanControlMode = modeVal >= 1 ? .manual : .auto
+                    let mode = AppleSMCClient.decodeFanMode(modeVal)
 
                     let label: String
                     if count == 1 {
@@ -468,13 +514,27 @@ public final class FanControllerModule: ObservableObject, IsleModule {
             }
 
             if self.isFanlessMac { self.isFanlessMac = false }
-            let changed = snapshot.fans.count != self.fans.count || zip(snapshot.fans, self.fans).contains { lhs, rhs in
+            let mergedFans: [FanChannelState] = snapshot.fans.map { fan in
+                if let staged = self.stagedOverrides[fan.id] {
+                    return FanChannelState(
+                        id: fan.id,
+                        name: fan.name,
+                        actualRPM: fan.actualRPM,
+                        minRPM: fan.minRPM,
+                        maxRPM: fan.maxRPM,
+                        targetRPM: staged.rpm,
+                        mode: staged.mode
+                    )
+                }
+                return fan
+            }
+            let changed = mergedFans.count != self.fans.count || zip(mergedFans, self.fans).contains { lhs, rhs in
                 lhs.mode != rhs.mode
                     || abs(lhs.actualRPM - rhs.actualRPM) >= 25
                     || abs(lhs.targetRPM - rhs.targetRPM) >= 25
             }
             if changed {
-                self.fans = snapshot.fans
+                self.fans = mergedFans
             }
 
             // Thermal fail-safe: revert manual fans to Auto if SoC/CPU hits >= 88°C
@@ -486,121 +546,147 @@ public final class FanControllerModule: ObservableObject, IsleModule {
         }
     }
 
-    /// Sets an individual fan (Left = 0, Right = 1) to Manual at a clamped RPM.
-    public func setManualSpeed(fanID: Int, rpm: Double) {
+    /// Stages a manual RPM change locally while dragging (no repeated password prompts!).
+    /// Call `applyStagedChanges()` to commit Left & Right fans together in a single prompt.
+    public func stageManualSpeed(fanID: Int, rpm: Double) {
         guard let idx = fans.firstIndex(where: { $0.id == fanID }) else { return }
         let clamped = FanSafetyPolicy.clampRPM(rpm, minRPM: fans[idx].minRPM, maxRPM: fans[idx].maxRPM)
         fans[idx].mode = .manual
         fans[idx].targetRPM = clamped
-        applySettingWithElevationFallback(fanIndex: fanID, mode: .manual, rpm: clamped, allowAdminPrompt: true)
+        stagedOverrides[fanID] = (.manual, clamped)
+        hasPendingChanges = true
     }
 
-    /// Sets an individual fan back to macOS Auto control.
-    public func setFanAuto(fanID: Int) {
+    /// Stages a single fan back to Auto mode locally.
+    public func stageFanAuto(fanID: Int) {
         guard let idx = fans.firstIndex(where: { $0.id == fanID }) else { return }
         fans[idx].mode = .auto
-        applySettingWithElevationFallback(fanIndex: fanID, mode: .auto, rpm: 0, allowAdminPrompt: true)
+        stagedOverrides[fanID] = (.auto, 0)
+        hasPendingChanges = true
     }
 
-    /// Sets all detected fans to macOS Auto control.
+    /// Commits all staged Left/Right fan targets in ONE single AppleSMC / elevated call.
+    public func applyStagedChanges() {
+        guard !isApplyingSMC, !stagedOverrides.isEmpty else { return }
+        let specs = stagedOverrides
+            .sorted { $0.key < $1.key }
+            .map { (fanID: $0.key, mode: $0.value.mode, rpm: $0.value.rpm) }
+        commitBatch(specs: specs, allowAdminPrompt: true)
+    }
+
+    /// Immediately sets an individual fan (convenience wrapper).
+    public func setManualSpeed(fanID: Int, rpm: Double) {
+        stageManualSpeed(fanID: fanID, rpm: rpm)
+    }
+
+    /// Immediately sets an individual fan back to Auto.
+    public func setFanAuto(fanID: Int) {
+        stageFanAuto(fanID: fanID)
+        applyStagedChanges()
+    }
+
+    /// Sets all detected fans to macOS Auto control in one single call.
     public func resetAllFansToAuto(allowAdminPrompt: Bool = true) {
         guard !fans.isEmpty else { return }
+        stagedOverrides.removeAll()
+        hasPendingChanges = false
         for i in fans.indices {
             fans[i].mode = .auto
         }
-        let fanIDs = fans.map(\.id)
-        for id in fanIDs {
-            if smc.applyFanSetting(fanIndex: id, mode: .auto, targetRPM: 0) {
-                continue
-            }
-            if allowAdminPrompt {
-                runElevatedSMCCommand(args: ["--smc-write", "all", "auto", "0"])
+        commitBatch(
+            specs: fans.map { ($0.id, .auto, 0.0) },
+            allowAdminPrompt: allowAdminPrompt,
+            batchTokenOverride: "all:auto:0"
+        )
+    }
+
+    private func commitBatch(
+        specs: [(fanID: Int, mode: FanControlMode, rpm: Double)],
+        allowAdminPrompt: Bool,
+        batchTokenOverride: String? = nil
+    ) {
+        guard !isApplyingSMC else { return }
+        isApplyingSMC = true
+        statusMessage = "Applying fan settings..."
+
+        let client = smc
+        Task { @MainActor [weak self] in
+            // 1. Try direct unprivileged SMC write on background thread first
+            let directOK = await Task.detached(priority: .userInitiated) { () -> Bool in
+                for item in specs {
+                    if !client.applyFanSetting(fanIndex: item.fanID, mode: item.mode, targetRPM: item.rpm) {
+                        return false
+                    }
+                }
+                return true
+            }.value
+
+            guard let self else { return }
+            if directOK {
+                self.isApplyingSMC = false
+                self.stagedOverrides.removeAll()
+                self.hasPendingChanges = false
+                self.statusMessage = ""
+                self.refreshSensors()
                 return
             }
-        }
-    }
 
-    /// Quick cycle for the Orbital Fan button: Auto -> Max Blast -> Auto.
-    public func cycleQuickPreset() {
-        guard !fans.isEmpty else {
-            statusMessage = "Fanless Mac — thermal monitor only"
-            return
-        }
-        if isAllAuto {
-            for i in fans.indices {
-                fans[i].mode = .manual
-                fans[i].targetRPM = fans[i].maxRPM
+            guard allowAdminPrompt else {
+                self.isApplyingSMC = false
+                return
             }
-            let maxTarget = fans.first?.maxRPM ?? 5500
-            applyAllManualWithElevationFallback(rpm: maxTarget)
-        } else {
-            resetAllFansToAuto(allowAdminPrompt: true)
+
+            // 2. Fallback to ONE single elevated batch command for all fans
+            let batchSpec = batchTokenOverride ?? specs.map { item in
+                let modeStr = item.mode == .manual ? "manual" : "auto"
+                return "\(item.fanID):\(modeStr):\(Int(item.rpm.rounded()))"
+            }.joined(separator: ",")
+
+            self.runElevatedSMCCommand(batchSpec: batchSpec)
         }
     }
 
-    private func applySettingWithElevationFallback(
-        fanIndex: Int,
-        mode: FanControlMode,
-        rpm: Double,
-        allowAdminPrompt: Bool
-    ) {
-        if smc.applyFanSetting(fanIndex: fanIndex, mode: mode, targetRPM: rpm) {
-            statusMessage = ""
-            refreshSensors()
-            return
-        }
-        guard allowAdminPrompt else { return }
-        let modeArg = mode == .auto ? "auto" : "manual"
-        runElevatedSMCCommand(args: ["--smc-write", "\(fanIndex)", modeArg, "\(Int(rpm.rounded()))"])
-    }
-
-    private func applyAllManualWithElevationFallback(rpm: Double) {
-        var allDirectOK = true
-        for fan in fans {
-            if !smc.applyFanSetting(fanIndex: fan.id, mode: .manual, targetRPM: fan.maxRPM) {
-                allDirectOK = false
-            }
-        }
-        if allDirectOK {
-            statusMessage = ""
-            refreshSensors()
-            return
-        }
-        runElevatedSMCCommand(args: ["--smc-write", "all", "manual", "\(Int(rpm.rounded()))"])
-    }
-
-    private func runElevatedSMCCommand(args: [String]) {
+    private func runElevatedSMCCommand(batchSpec: String) {
         guard let exe = Bundle.main.executablePath else {
-            statusMessage = "Read-only SMC (bundled app required for admin fan control)"
+            isApplyingSMC = false
+            statusMessage = "Bundled Isle.app required for admin fan control."
             return
         }
         let escapedExe = exe.replacingOccurrences(of: "'", with: "'\\''")
-        let joinedArgs = args.joined(separator: " ")
-        let shellCmd = "'\(escapedExe)' \(joinedArgs)"
+        let shellCmd = "'\(escapedExe)' --smc-write '\(batchSpec)'"
         let script = "do shell script \"\(shellCmd)\" with administrator privileges"
 
         Task { @MainActor [weak self] in
-            let exitCode = await Task.detached(priority: .userInitiated) {
+            let result = await Task.detached(priority: .userInitiated) { () -> (Int32, String) in
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 proc.arguments = ["-e", script]
-                proc.standardOutput = FileHandle.nullDevice
-                proc.standardError = FileHandle.nullDevice
+                let pipe = Pipe()
+                proc.standardOutput = pipe
+                proc.standardError = pipe
                 do {
                     try proc.run()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile()
                     proc.waitUntilExit()
-                    return proc.terminationStatus
+                    let msg = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    return (proc.terminationStatus, msg)
                 } catch {
-                    return -1
+                    return (-1, error.localizedDescription)
                 }
             }.value
 
             guard let self else { return }
-            if exitCode == 0 {
-                self.statusMessage = ""
+            self.isApplyingSMC = false
+            if result.0 == 0 {
+                self.stagedOverrides.removeAll()
+                self.hasPendingChanges = false
+                self.statusMessage = "Fan speed applied!"
                 self.refreshSensors()
+            } else if result.1.lowercased().contains("cancel") {
+                self.statusMessage = "Cancelled — click Apply when ready."
             } else {
-                self.statusMessage = "Admin approval needed to adjust SMC fan speed (read-only active)"
+                let detail = result.1.isEmpty ? "SMC rejected write (exit \(result.0))" : result.1
+                self.statusMessage = detail
                 self.refreshSensors()
             }
         }

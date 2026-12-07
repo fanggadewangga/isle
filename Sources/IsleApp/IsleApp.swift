@@ -286,46 +286,46 @@ private func runSelfTest() -> Int32 {
     return 0
 }
 
-/// Elevated one-shot AppleSMC fan write entry point invoked via `--smc-write <fan|all> <auto|manual> <rpm>`.
+/// Elevated one-shot AppleSMC fan write entry point invoked via `--smc-write <spec>`
+/// where `<spec>` is e.g. `0:manual:3500,1:manual:4000` or `all:auto:0`.
 private func runSMCWriteCLI(arguments: [String]) -> Int32 {
     guard let flagIdx = arguments.firstIndex(of: "--smc-write"),
-          arguments.count >= flagIdx + 4
+          arguments.count >= flagIdx + 2
     else {
-        fputs("Usage: Isle --smc-write <fanIndex|all> <auto|manual> <rpm>\n", stderr)
+        fputs("Usage: Isle --smc-write <fan:mode:rpm[,...]>\n", stderr)
         return 2
     }
-    let targetArg = arguments[flagIdx + 1]
-    let modeArg = arguments[flagIdx + 2].lowercased()
-    let rpmArg = Double(arguments[flagIdx + 3]) ?? 0
-    let mode: FanControlMode = modeArg == "manual" ? .manual : .auto
+    let specArg = arguments[flagIdx + 1]
+    let commands = AppleSMCClient.parseBatchSpec(specArg)
+    guard !commands.isEmpty else {
+        fputs("Invalid SMC batch spec: \(specArg)\n", stderr)
+        return 2
+    }
 
     let client = AppleSMCClient()
     guard client.open() else {
-        fputs("FAIL: Could not open AppleSMC service\n", stderr)
+        fputs("Could not open AppleSMC service\n", stderr)
         return 1
     }
     defer { client.close() }
 
-    if targetArg == "all" {
-        let count = Int((client.readNumber("FNum") ?? 0).rounded())
-        guard count > 0 else { return 0 }
-        var allOK = true
-        for idx in 0..<min(count, 4) {
+    let fanCount = Int((client.readNumber("FNum") ?? 0).rounded())
+    guard fanCount > 0 else { return 0 }
+
+    var allOK = true
+    for cmd in commands {
+        let targets: [Int] = cmd.fanIndex.map { [$0] } ?? Array(0..<min(fanCount, 4))
+        for idx in targets where idx >= 0 && idx < fanCount {
             let minR = client.readNumber("F\(idx)Mn") ?? 1200
-            let maxR = client.readNumber("F\(idx)Mx") ?? 6000
-            let clamped = FanSafetyPolicy.clampRPM(rpmArg, minRPM: minR, maxRPM: maxR)
-            if !client.applyFanSetting(fanIndex: idx, mode: mode, targetRPM: clamped) {
+            let maxR = max(minR + 500, client.readNumber("F\(idx)Mx") ?? 6000)
+            let clamped = FanSafetyPolicy.clampRPM(cmd.rpm, minRPM: minR, maxRPM: maxR)
+            if !client.applyFanSetting(fanIndex: idx, mode: cmd.mode, targetRPM: clamped) {
+                fputs("SMC rejected fan \(idx) (mode=\(cmd.mode.rawValue), rpm=\(Int(clamped)))\n", stderr)
                 allOK = false
             }
         }
-        return allOK ? 0 : 1
-    } else if let idx = Int(targetArg), idx >= 0, idx < 4 {
-        let minR = client.readNumber("F\(idx)Mn") ?? 1200
-        let maxR = client.readNumber("F\(idx)Mx") ?? 6000
-        let clamped = FanSafetyPolicy.clampRPM(rpmArg, minRPM: minR, maxRPM: maxR)
-        return client.applyFanSetting(fanIndex: idx, mode: mode, targetRPM: clamped) ? 0 : 1
     }
-    return 2
+    return allOK ? 0 : 1
 }
 
 @main

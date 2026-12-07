@@ -480,12 +480,22 @@ private struct FanDetailSettingsView: View {
                         .font(.system(size: 16, weight: .bold).monospacedDigit())
                         .foregroundStyle(temp >= 80 ? IsleTheme.mediaAccent : IsleTheme.clipboardAccent)
                 }
+                if fanController.hasPendingChanges {
+                    Button(fanController.isApplyingSMC ? "Applying..." : "Apply Changes") {
+                        fanController.applyStagedChanges()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IsleTheme.shelfAccent)
+                    .controlSize(.small)
+                    .disabled(fanController.isApplyingSMC)
+                }
                 Button("All Auto") {
                     fanController.resetAllFansToAuto(allowAdminPrompt: true)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(IsleTheme.clipboardAccent)
                 .controlSize(.small)
+                .disabled(fanController.isApplyingSMC)
             }
             .padding(14)
             .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -505,14 +515,14 @@ private struct FanDetailSettingsView: View {
                                 .font(IsleFont.title)
                                 .foregroundStyle(IsleTheme.textPrimary)
                             Spacer()
-                            Text("\(Int(fan.actualRPM.rounded())) RPM (Range: \(Int(fan.minRPM))–\(Int(fan.maxRPM)))")
+                            Text("Now: \(Int(fan.actualRPM.rounded())) RPM • Target: \(Int(fan.targetRPM.rounded())) RPM")
                                 .font(IsleFont.valueMono)
-                                .foregroundStyle(IsleTheme.shelfSecondary)
+                                .foregroundStyle(fan.mode == .manual ? IsleTheme.systemAccent : IsleTheme.shelfSecondary)
                             Button(fan.mode == .auto ? "Auto" : "Manual") {
                                 if fan.mode == .manual {
-                                    fanController.setFanAuto(fanID: fan.id)
+                                    fanController.stageFanAuto(fanID: fan.id)
                                 } else {
-                                    fanController.setManualSpeed(fanID: fan.id, rpm: (fan.minRPM + fan.maxRPM) * 0.55)
+                                    fanController.stageManualSpeed(fanID: fan.id, rpm: (fan.minRPM + fan.maxRPM) * 0.55)
                                 }
                             }
                             .buttonStyle(.bordered)
@@ -521,7 +531,7 @@ private struct FanDetailSettingsView: View {
                         Slider(
                             value: Binding(
                                 get: { fan.mode == .manual ? fan.targetRPM : fan.actualRPM },
-                                set: { fanController.setManualSpeed(fanID: fan.id, rpm: $0) }
+                                set: { fanController.stageManualSpeed(fanID: fan.id, rpm: $0) }
                             ),
                             in: fan.minRPM...fan.maxRPM,
                             step: 100

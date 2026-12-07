@@ -60,5 +60,19 @@ final class HardwareAndCleanModeTests: XCTestCase {
         XCTAssertEqual(MemoryLayout<SMCKeyData>.offset(of: \.result), 40)
         XCTAssertEqual(MemoryLayout<SMCKeyData>.offset(of: \.data32), 44)
         XCTAssertEqual(MemoryLayout<SMCKeyData>.offset(of: \.bytes), 48)
+
+        // M3/M4 mode decoding (0=Auto, 3=System Auto, 1=Manual)
+        XCTAssertEqual(AppleSMCClient.decodeFanMode(0), .auto)
+        XCTAssertEqual(AppleSMCClient.decodeFanMode(3), .auto)
+        XCTAssertEqual(AppleSMCClient.decodeFanMode(1), .manual)
+
+        // Batch spec parser for single-prompt Left & Right fan writes
+        let batch = AppleSMCClient.parseBatchSpec("0:manual:3500,1:auto:0")
+        XCTAssertEqual(batch.count, 2)
+        XCTAssertEqual(batch[0].fanIndex, 0)
+        XCTAssertEqual(batch[0].mode, .manual)
+        XCTAssertEqual(batch[0].rpm, 3500)
+        XCTAssertEqual(batch[1].fanIndex, 1)
+        XCTAssertEqual(batch[1].mode, .auto)
     }
 }
