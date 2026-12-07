@@ -31,9 +31,8 @@ public struct VisualEffectBackdrop: NSViewRepresentable {
     }
 }
 
-/// Renders an authentic Liquid Glass surface (native `.glassEffect` on macOS 26+,
-/// with a specular dark-frosted `NSVisualEffectView` fallback on macOS 14–15)
-/// or pure Obsidian black when `liquidGlassEnabled == false` or in collapsed notch state.
+/// Renders either crisp solid OLED Dark (`#0A0B0E`) or rich tinted Liquid Glass
+/// (native `.glassEffect` on macOS 26+ with high-opacity solid tint so colors stay vivid and legible).
 public struct LiquidGlassBackground<S: InsettableShape>: View {
     public let shape: S
     public let liquidGlassEnabled: Bool
@@ -65,45 +64,21 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
             if useGlass {
                 glassLayer
             } else {
-                shape.fill(Color.black.opacity(isNotched ? 1.0 : 0.94))
+                shape.fill(isNotched && !isExpanded ? Color.black : IsleTheme.islandBase)
             }
 
-            // Subtle ambient top-down color wash that responds to the active tab
-            if isExpanded {
-                RadialGradient(
-                    colors: [
-                        accentColor.opacity(useGlass ? 0.16 : 0.12),
-                        Color.clear,
-                    ],
-                    center: .top,
-                    startRadius: 20,
-                    endRadius: 340
-                )
-                .clipShape(shape)
-                .allowsHitTesting(false)
-            }
-
-            // Specular rim highlight for crisp Liquid Glass refraction edge
             shape
                 .strokeBorder(
-                    LinearGradient(
-                        colors: isDropTargeted
-                            ? [IsleTheme.shelfAccent, IsleTheme.shelfSecondary]
-                            : [
-                                Color.white.opacity(useGlass ? 0.30 : 0.14),
-                                accentColor.opacity(useGlass ? 0.16 : 0.06),
-                                Color.white.opacity(useGlass ? 0.16 : 0.08),
-                            ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: isDropTargeted ? 1.8 : 0.9
+                    isDropTargeted
+                        ? IsleTheme.shelfAccent
+                        : (useGlass ? Color.white.opacity(0.18) : IsleTheme.borderSubtle),
+                    lineWidth: isDropTargeted ? 1.8 : 1.0
                 )
         }
         .shadow(
-            color: .black.opacity(isExpanded ? 0.52 : 0.24),
-            radius: isExpanded ? 26 : 8,
-            y: isExpanded ? 12 : 3
+            color: .black.opacity(isExpanded ? 0.55 : 0.25),
+            radius: isExpanded ? 24 : 8,
+            y: isExpanded ? 10 : 3
         )
     }
 
@@ -111,59 +86,91 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
     private var glassLayer: some View {
         if #available(macOS 26.0, *) {
             shape
-                .fill(Color(white: 0.04).opacity(isNotched ? 0.52 : 0.42))
-                .glassEffect(.regular.tint(Color.black.opacity(0.36)), in: shape)
+                .fill(IsleTheme.islandBase.opacity(0.84))
+                .glassEffect(.regular.tint(IsleTheme.islandBase.opacity(0.70)), in: shape)
         } else {
             ZStack {
                 VisualEffectBackdrop(material: .hudWindow, blendingMode: .behindWindow)
-                LinearGradient(
-                    colors: [
-                        Color(white: 0.05).opacity(0.68),
-                        Color(white: 0.03).opacity(0.56),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                IsleTheme.islandBase.opacity(0.86)
             }
             .clipShape(shape)
         }
     }
 }
 
-/// Interactive Liquid Glass capsule highlight for segmented tabs & controls.
-public struct LiquidGlassCardModifier: ViewModifier {
+/// Solid elevated card surface (eliminates muddy semi-transparent overlays).
+public struct IsleCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     let liquidGlassEnabled: Bool
 
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if liquidGlassEnabled {
-            if #available(macOS 26.0, *) {
+        content
+            .background(
+                liquidGlassEnabled
+                    ? IsleTheme.cardSurface.opacity(0.92)
+                    : IsleTheme.cardSurface,
+                in: shape
+            )
+            .overlay(
+                shape.stroke(IsleTheme.borderSubtle, lineWidth: 1.0)
+            )
+    }
+}
+
+/// Independent floating surface for shortcut satellites placed OUTSIDE the Dynamic Island container.
+public struct SatelliteSurfaceModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let active: Bool
+    let accent: Color
+    let liquidGlassEnabled: Bool
+
+    public func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        Group {
+            if active {
                 content
-                    .background(Color.white.opacity(0.06), in: shape)
-                    .glassEffect(.regular.tint(Color.white.opacity(0.04)), in: shape)
-                    .overlay(
-                        shape.stroke(Color.white.opacity(0.14), lineWidth: 0.7)
-                    )
+                    .background(accent, in: shape)
+                    .overlay(shape.stroke(Color.white.opacity(0.28), lineWidth: 0.9))
+            } else if liquidGlassEnabled {
+                if #available(macOS 26.0, *) {
+                    content
+                        .background(IsleTheme.satelliteSurface.opacity(0.88), in: shape)
+                        .glassEffect(.regular.tint(IsleTheme.satelliteSurface.opacity(0.75)), in: shape)
+                        .overlay(shape.stroke(IsleTheme.borderStrong.opacity(0.75), lineWidth: 0.9))
+                } else {
+                    content
+                        .background(IsleTheme.satelliteSurface.opacity(0.94), in: shape)
+                        .overlay(shape.stroke(IsleTheme.borderStrong.opacity(0.75), lineWidth: 0.9))
+                }
             } else {
                 content
-                    .background(.ultraThinMaterial.opacity(0.35), in: shape)
-                    .overlay(
-                        shape.stroke(Color.white.opacity(0.14), lineWidth: 0.7)
-                    )
+                    .background(IsleTheme.satelliteSurface, in: shape)
+                    .overlay(shape.stroke(IsleTheme.borderSubtle, lineWidth: 1.0))
             }
-        } else {
-            content
-                .background(Color.white.opacity(0.06), in: shape)
-                .overlay(
-                    shape.stroke(Color.white.opacity(0.08), lineWidth: 0.75)
-                )
         }
+        .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
     }
 }
 
 public extension View {
-    func isleCard(cornerRadius: CGFloat = 14, liquidGlass: Bool) -> some View {
-        modifier(LiquidGlassCardModifier(cornerRadius: cornerRadius, liquidGlassEnabled: liquidGlass))
+    func isleCard(cornerRadius: CGFloat = 12, liquidGlass: Bool) -> some View {
+        modifier(IsleCardModifier(cornerRadius: cornerRadius, liquidGlassEnabled: liquidGlass))
+    }
+
+    func satelliteSurface(
+        cornerRadius: CGFloat = 14,
+        active: Bool,
+        accent: Color,
+        liquidGlass: Bool
+    ) -> some View {
+        modifier(
+            SatelliteSurfaceModifier(
+                cornerRadius: cornerRadius,
+                active: active,
+                accent: accent,
+                liquidGlassEnabled: liquidGlass
+            )
+        )
     }
 }

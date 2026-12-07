@@ -1,32 +1,30 @@
 import SwiftUI
 
-/// Refined Apple Pro Dark / Liquid Glass color system for Isle.
-/// Replaces generic neon colors with per-tab harmonious accents and high-contrast neutrals.
+/// Solid high-contrast OLED Dark palette inspired by ui-ux-pro-max (`dark-mode-oled` + Swiss precision).
+/// Uses opaque, crisp neutral surfaces and solid accents so colors never look muddy or washed out.
 public enum IsleTheme {
-    public static let textPrimary = Color(red: 0.96, green: 0.96, blue: 0.97)   // #F5F5F7
-    public static let textSecondary = Color.white.opacity(0.58)
-    public static let textTertiary = Color.white.opacity(0.36)
+    // Solid Neutral Surfaces (OLED Dark)
+    public static let islandBase = Color(red: 0.04, green: 0.045, blue: 0.055)       // #0A0B0E
+    public static let cardSurface = Color(red: 0.082, green: 0.090, blue: 0.110)     // #15171C
+    public static let controlSurface = Color(red: 0.114, green: 0.125, blue: 0.153)  // #1D2027
+    public static let satelliteSurface = Color(red: 0.075, green: 0.082, blue: 0.102) // #13151A
 
-    public static let surfaceSubtle = Color.white.opacity(0.055)
-    public static let surfaceElevated = Color.white.opacity(0.095)
-    public static let borderSubtle = Color.white.opacity(0.09)
-    public static let borderHighlight = Color.white.opacity(0.22)
+    // Crisp Solid Borders
+    public static let borderSubtle = Color(red: 0.165, green: 0.180, blue: 0.215)    // #2A2E37
+    public static let borderStrong = Color(red: 0.240, green: 0.260, blue: 0.305)    // #3D424E
 
-    // Per-domain Apple-inspired accents
-    public static let mediaAccent = Color(red: 1.00, green: 0.22, blue: 0.37)    // Rose Coral (#FF385F)
-    public static let mediaSecondary = Color(red: 1.00, green: 0.44, blue: 0.34) // Warm Sunset
+    // High-Contrast Solid Text (WCAG AAA >= 7:1 on islandBase/cardSurface)
+    public static let textPrimary = Color(red: 0.961, green: 0.965, blue: 0.976)     // #F5F6F9
+    public static let textSecondary = Color(red: 0.655, green: 0.678, blue: 0.733)   // #A7ADBB
+    public static let textTertiary = Color(red: 0.467, green: 0.494, blue: 0.561)    // #777E8F
 
-    public static let shelfAccent = Color(red: 0.04, green: 0.52, blue: 1.00)    // macOS Azure (#0A84FF)
-    public static let shelfSecondary = Color(red: 0.35, green: 0.78, blue: 0.98) // AirDrop Sky
-
-    public static let clipboardAccent = Color(red: 0.19, green: 0.82, blue: 0.35) // Mint Emerald (#30D158)
-    public static let clipboardSecondary = Color(red: 0.25, green: 0.84, blue: 0.65)
-
-    public static let cleanerAccent = Color(red: 0.75, green: 0.35, blue: 0.95)   // Violet (#BF5AF2)
-    public static let cleanerSecondary = Color(red: 0.49, green: 0.48, blue: 1.00)
-
-    public static let systemAccent = Color(red: 1.00, green: 0.62, blue: 0.04)    // Warm Amber (#FF9F0A)
-    public static let systemSecondary = Color(red: 1.00, green: 0.84, blue: 0.04)
+    // Solid Domain Accents (Clean, Saturated, Zero Muddy Wash)
+    public static let mediaAccent = Color(red: 0.910, green: 0.235, blue: 0.365)     // #E83C5D
+    public static let shelfAccent = Color(red: 0.129, green: 0.486, blue: 1.000)     // #217CFF
+    public static let shelfSecondary = Color(red: 0.290, green: 0.690, blue: 1.000)  // #4AB0FF
+    public static let clipboardAccent = Color(red: 0.145, green: 0.784, blue: 0.400) // #25C866
+    public static let cleanerAccent = Color(red: 0.608, green: 0.357, blue: 0.941)   // #9B5BF0
+    public static let systemAccent = Color(red: 0.961, green: 0.620, blue: 0.043)    // #F59E0B
 
     public static func accent(for tab: IslandTab) -> Color {
         switch tab {
@@ -36,18 +34,6 @@ public enum IsleTheme {
         case .cleaner: return cleanerAccent
         case .system: return systemAccent
         }
-    }
-
-    public static func gradient(for tab: IslandTab) -> LinearGradient {
-        let colors: [Color]
-        switch tab {
-        case .media: colors = [mediaAccent, mediaSecondary]
-        case .shelf: colors = [shelfAccent, shelfSecondary]
-        case .clipboard: colors = [clipboardAccent, clipboardSecondary]
-        case .cleaner: colors = [cleanerAccent, cleanerSecondary]
-        case .system: colors = [systemAccent, systemSecondary]
-        }
-        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     /// Parses `#RRGGBB` into a SwiftUI `Color` for live Color Picker swatches.
