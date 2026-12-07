@@ -427,6 +427,7 @@ public struct IslandRootView: View {
                 .transition(.opacity)
         case .expanded:
             ExpandedIslandBodyView(hub: hub, keyboardClean: hub.keyboardClean)
+                .frame(width: IsleHubState.islandCoreWidth - ((hub.placement.hasPhysicalNotch ? 14 : 0) + 14) * 2, alignment: .top)
                 .transition(.opacity)
         }
     }
@@ -763,15 +764,8 @@ private struct NotchHUDView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(IsleTheme.controlSurface)
-                        Capsule()
-                            .fill(hudColor)
-                            .frame(width: max(4, geo.size.width * CGFloat(min(max(level, 0), 1))))
-                    }
-                }
-                .frame(width: 112, height: 6)
+                IsleProgressBar(progress: level, tint: hudColor, height: 6)
+                    .frame(width: 112)
             }
             .padding(.vertical, 6)
         }
@@ -1110,6 +1104,75 @@ private struct SegmentedTabBarView: View {
     }
 }
 
+/// Zero-GeometryReader GPU-scaled progress bar (0 layout churn during 120Hz collapse animations).
+private struct IsleProgressBar: View {
+    let progress: Double
+    let tint: Color
+    var height: CGFloat = 4
+
+    var body: some View {
+        let clamped = CGFloat(min(max(progress, 0.0), 1.0))
+        ZStack(alignment: .leading) {
+            Capsule().fill(IsleTheme.controlSurface)
+            Capsule()
+                .fill(tint)
+                .scaleEffect(x: max(0.03, clamped), y: 1.0, anchor: .leading)
+        }
+        .frame(height: height)
+        .clipShape(Capsule())
+    }
+}
+
+/// Pure-SwiftUI Control Center pill slider — eliminates AppKit `NSSlider` layout stalls during collapse
+/// and supports instant 1-tap trackpad jumps + smooth dragging.
+private struct IsleSlimSlider: View {
+    let value: Double
+    let range: ClosedRange<Double>
+    let tint: Color
+    var disabled: Bool = false
+    let onChange: (Double) -> Void
+
+    @State private var trackWidth: CGFloat = 100
+
+    private var normalized: Double {
+        let span = max(0.0001, range.upperBound - range.lowerBound)
+        return min(max((value - range.lowerBound) / span, 0), 1)
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule()
+                .fill(IsleTheme.controlSurface)
+            Capsule()
+                .fill(disabled ? IsleTheme.textTertiary : tint)
+                .scaleEffect(x: max(0.04, CGFloat(normalized)), y: 1.0, anchor: .leading)
+        }
+        .frame(height: 8)
+        .clipShape(Capsule())
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { trackWidth = max(1, geo.size.width) }
+                    .onChange(of: geo.size.width) { _, w in
+                        if w > 1 { trackWidth = w }
+                    }
+            }
+        )
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { gesture in
+                    guard !disabled, trackWidth > 1 else { return }
+                    let frac = min(max(Double(gesture.location.x / trackWidth), 0.0), 1.0)
+                    let mapped = range.lowerBound + frac * (range.upperBound - range.lowerBound)
+                    onChange(mapped)
+                }
+        )
+        .opacity(disabled ? 0.5 : 1.0)
+    }
+}
+
 private struct HardwareSlidersDockView: View {
     @ObservedObject var hardware: HardwareControlModule
     let liquidGlass: Bool
@@ -1122,19 +1185,16 @@ private struct HardwareSlidersDockView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(hardware.isMuted ? IsleTheme.textTertiary : IsleTheme.mediaAccent)
                         .frame(width: 16)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Mute / Unmute")
 
-                Slider(
-                    value: Binding(
-                        get: { hardware.isMuted ? 0 : hardware.volume },
-                        set: { hardware.setVolume($0) }
-                    ),
-                    in: 0...1
-                )
-                .tint(IsleTheme.mediaAccent)
-                .controlSize(.small)
+                IsleSlimSlider(
+                    value: hardware.isMuted ? 0 : hardware.volume,
+                    range: 0...1,
+                    tint: IsleTheme.mediaAccent
+                ) { hardware.setVolume($0) }
 
                 Text(hardware.isMuted ? "Mute" : "\(Int((hardware.volume * 100).rounded()))%")
                     .font(IsleFont.valueMono)
@@ -1144,7 +1204,7 @@ private struct HardwareSlidersDockView: View {
                     .frame(width: 34, alignment: .trailing)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
             .isleCard(cornerRadius: 11, liquidGlass: liquidGlass)
 
             HStack(spacing: 7) {
@@ -1155,20 +1215,17 @@ private struct HardwareSlidersDockView: View {
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(IsleTheme.systemAccent)
                         .frame(width: 16)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Quick dim / brighten")
 
-                Slider(
-                    value: Binding(
-                        get: { hardware.brightness },
-                        set: { hardware.setBrightness($0) }
-                    ),
-                    in: 0...1
-                )
-                .tint(IsleTheme.systemAccent)
-                .controlSize(.small)
-                .disabled(!hardware.brightnessSupported)
+                IsleSlimSlider(
+                    value: hardware.brightness,
+                    range: 0...1,
+                    tint: IsleTheme.systemAccent,
+                    disabled: !hardware.brightnessSupported
+                ) { hardware.setBrightness($0) }
 
                 Text(hardware.brightnessSupported ? "\(Int((hardware.brightness * 100).rounded()))%" : "N/A")
                     .font(IsleFont.valueMono)
@@ -1178,7 +1235,7 @@ private struct HardwareSlidersDockView: View {
                     .frame(width: 34, alignment: .trailing)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6)
             .isleCard(cornerRadius: 11, liquidGlass: liquidGlass)
         }
     }
@@ -1721,16 +1778,14 @@ private struct SystemTabView: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(width: 66, alignment: .trailing)
 
-            Slider(
-                value: Binding(
-                    get: { fan.mode == .manual ? fan.targetRPM : fan.actualRPM },
-                    set: { fanController.setManualSpeed(fanID: fan.id, rpm: $0) }
-                ),
-                in: fan.minRPM...fan.maxRPM,
-                step: 100
-            )
-            .tint(fan.mode == .manual ? IsleTheme.systemAccent : IsleTheme.shelfSecondary)
-            .controlSize(.mini)
+            IsleSlimSlider(
+                value: fan.mode == .manual ? fan.targetRPM : fan.actualRPM,
+                range: fan.minRPM...fan.maxRPM,
+                tint: fan.mode == .manual ? IsleTheme.systemAccent : IsleTheme.shelfSecondary
+            ) { rpm in
+                let snapped = (rpm / 100.0).rounded() * 100.0
+                fanController.setManualSpeed(fanID: fan.id, rpm: snapped)
+            }
 
             Button {
                 if fan.mode == .manual {
@@ -1775,15 +1830,7 @@ private struct SystemTabView: View {
                 .foregroundStyle(IsleTheme.textPrimary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(IsleTheme.controlSurface)
-                    Capsule()
-                        .fill(accent)
-                        .frame(width: max(4, geo.size.width * CGFloat(min(max(progress, 0), 1))))
-                }
-            }
-            .frame(height: 3.5)
+            IsleProgressBar(progress: progress, tint: accent, height: 3.5)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)

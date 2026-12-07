@@ -400,70 +400,89 @@ public final class FanControllerModule: ObservableObject, IsleModule {
         smc.close()
     }
 
+    private struct SMCSensorSnapshot: Sendable {
+        let isFanless: Bool
+        let cpuTemp: Double?
+        let fans: [FanChannelState]
+    }
+
     public func refreshSensors() {
-        let count = Int((smc.readNumber("FNum") ?? 0).rounded())
-        let newTemp = smc.readCPUTemperature()
-        if let t = newTemp {
-            if cpuTempCelsius == nil || abs((cpuTempCelsius ?? 0) - t) >= 0.5 {
-                cpuTempCelsius = t
+        let client = smc
+        Task { @MainActor [weak self] in
+            let snapshot = await Task.detached(priority: .utility) { () -> SMCSensorSnapshot in
+                let count = Int((client.readNumber("FNum") ?? 0).rounded())
+                let temp = client.readCPUTemperature()
+                if count <= 0 {
+                    return SMCSensorSnapshot(isFanless: true, cpuTemp: temp, fans: [])
+                }
+
+                var updated: [FanChannelState] = []
+                for idx in 0..<min(count, 4) {
+                    let actual = client.readNumber("F\(idx)Ac") ?? 0
+                    let minR = client.readNumber("F\(idx)Mn") ?? 1200
+                    let maxR = max(minR + 500, client.readNumber("F\(idx)Mx") ?? 6000)
+                    let target = client.readNumber("F\(idx)Tg") ?? actual
+                    let modeVal = client.readNumber("F\(idx)Md") ?? 0
+                    let mode: FanControlMode = modeVal >= 1 ? .manual : .auto
+
+                    let label: String
+                    if count == 1 {
+                        label = "System Fan"
+                    } else if idx == 0 {
+                        label = "Left Fan"
+                    } else if idx == 1 {
+                        label = "Right Fan"
+                    } else {
+                        label = "Fan \(idx + 1)"
+                    }
+
+                    updated.append(
+                        FanChannelState(
+                            id: idx,
+                            name: label,
+                            actualRPM: actual,
+                            minRPM: minR,
+                            maxRPM: maxR,
+                            targetRPM: FanSafetyPolicy.clampRPM(target, minRPM: minR, maxRPM: maxR),
+                            mode: mode
+                        )
+                    )
+                }
+                return SMCSensorSnapshot(isFanless: false, cpuTemp: temp, fans: updated)
+            }.value
+
+            guard let self else { return }
+
+            if let t = snapshot.cpuTemp {
+                if self.cpuTempCelsius == nil || abs((self.cpuTempCelsius ?? 0) - t) >= 0.5 {
+                    self.cpuTempCelsius = t
+                }
+            } else if self.cpuTempCelsius != nil {
+                self.cpuTempCelsius = nil
             }
-        } else if cpuTempCelsius != nil {
-            cpuTempCelsius = nil
-        }
 
-        if count <= 0 {
-            if !isFanlessMac { isFanlessMac = true }
-            if !fans.isEmpty { fans = [] }
-            return
-        }
-
-        if isFanlessMac { isFanlessMac = false }
-        var updated: [FanChannelState] = []
-        for idx in 0..<min(count, 4) {
-            let actual = smc.readNumber("F\(idx)Ac") ?? 0
-            let minR = smc.readNumber("F\(idx)Mn") ?? 1200
-            let maxR = max(minR + 500, smc.readNumber("F\(idx)Mx") ?? 6000)
-            let target = smc.readNumber("F\(idx)Tg") ?? actual
-            let modeVal = smc.readNumber("F\(idx)Md") ?? 0
-            let mode: FanControlMode = modeVal >= 1 ? .manual : .auto
-
-            let label: String
-            if count == 1 {
-                label = "System Fan"
-            } else if idx == 0 {
-                label = "Left Fan"
-            } else if idx == 1 {
-                label = "Right Fan"
-            } else {
-                label = "Fan \(idx + 1)"
+            if snapshot.isFanless {
+                if !self.isFanlessMac { self.isFanlessMac = true }
+                if !self.fans.isEmpty { self.fans = [] }
+                return
             }
 
-            updated.append(
-                FanChannelState(
-                    id: idx,
-                    name: label,
-                    actualRPM: actual,
-                    minRPM: minR,
-                    maxRPM: maxR,
-                    targetRPM: FanSafetyPolicy.clampRPM(target, minRPM: minR, maxRPM: maxR),
-                    mode: mode
-                )
-            )
-        }
-        let changed = updated.count != fans.count || zip(updated, fans).contains { lhs, rhs in
-            lhs.mode != rhs.mode
-                || abs(lhs.actualRPM - rhs.actualRPM) >= 25
-                || abs(lhs.targetRPM - rhs.targetRPM) >= 25
-        }
-        if changed {
-            fans = updated
-        }
+            if self.isFanlessMac { self.isFanlessMac = false }
+            let changed = snapshot.fans.count != self.fans.count || zip(snapshot.fans, self.fans).contains { lhs, rhs in
+                lhs.mode != rhs.mode
+                    || abs(lhs.actualRPM - rhs.actualRPM) >= 25
+                    || abs(lhs.targetRPM - rhs.targetRPM) >= 25
+            }
+            if changed {
+                self.fans = snapshot.fans
+            }
 
-        // Thermal fail-safe: revert manual fans to Auto if SoC/CPU hits >= 88°C
-        if FanSafetyPolicy.shouldAutoRevertToAuto(temperatureCelsius: cpuTempCelsius, fans: fans) {
-            statusMessage = "Thermal fail-safe (≥88°C): reverted fans to Auto"
-            resetAllFansToAuto(allowAdminPrompt: false)
-            bus?.showHUD(title: "Thermal Fail-Safe → Auto Fan", level: 1.0, durationNanoseconds: 2_000_000_000)
+            // Thermal fail-safe: revert manual fans to Auto if SoC/CPU hits >= 88°C
+            if FanSafetyPolicy.shouldAutoRevertToAuto(temperatureCelsius: self.cpuTempCelsius, fans: self.fans) {
+                self.statusMessage = "Thermal fail-safe (≥88°C): reverted fans to Auto"
+                self.resetAllFansToAuto(allowAdminPrompt: false)
+                self.bus?.showHUD(title: "Thermal Fail-Safe → Auto Fan", level: 1.0, durationNanoseconds: 2_000_000_000)
+            }
         }
     }
 
