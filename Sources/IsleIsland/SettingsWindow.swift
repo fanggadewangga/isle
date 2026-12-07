@@ -4,11 +4,13 @@ import SwiftUI
 
 public enum SettingsSection: Hashable, Identifiable {
     case catalog
+    case floatingMenu
     case feature(String)
 
     public var id: String {
         switch self {
         case .catalog: return "catalog"
+        case .floatingMenu: return "floating-menu"
         case let .feature(id): return "feature-\(id)"
         }
     }
@@ -71,6 +73,9 @@ public struct IsleSettingsRootView: View {
                     Label("Features", systemImage: "square.grid.2x2")
                         .font(IsleFont.bodyMedium)
                         .tag(SettingsSection.catalog)
+                    Label("Floating Menu", systemImage: "rectangle.3.group")
+                        .font(IsleFont.bodyMedium)
+                        .tag(SettingsSection.floatingMenu)
                 }
 
                 let installedDetails = FeatureCatalog.allFeatures.filter {
@@ -103,6 +108,8 @@ public struct IsleSettingsRootView: View {
         switch hub.selectedSettingsSection {
         case .catalog:
             FeaturesCatalogView(hub: hub, features: features)
+        case .floatingMenu:
+            FloatingMenuSettingsView(satellites: hub.satellites)
         case let .feature(id):
             FeatureDetailRouterView(hub: hub, featureID: id)
         }
@@ -1688,5 +1695,161 @@ private struct CameraMirrorDetailSettingsView: View {
                     .foregroundStyle(IsleTheme.systemAccent)
             }
         }
+    }
+}
+
+// MARK: - Floating Menu Customizer Page
+
+private struct FloatingMenuSettingsView: View {
+    @ObservedObject var satellites: SatelliteLayoutStore
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Floating Menu")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(IsleTheme.textPrimary)
+                        Text("Customize which shortcut buttons float on the Left and Right outside the Dynamic Island (up to \(SatelliteLayoutStore.maxPerSide) per side).")
+                            .font(IsleFont.body)
+                            .foregroundStyle(IsleTheme.textSecondary)
+                    }
+                    Spacer()
+                    Button("Reset Defaults") {
+                        satellites.resetToDefaults()
+                    }
+                    .buttonStyle(.bordered)
+                }
+
+                Toggle("Show Floating Shortcut Buttons Outside Dynamic Island", isOn: $satellites.showFloatingMenu)
+                    .toggleStyle(.switch)
+                    .font(IsleFont.bodyMedium)
+                    .padding(14)
+                    .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                // Active Left & Right Side Columns
+                HStack(alignment: .top, spacing: 14) {
+                    sideEditorColumn(side: .left, actions: satellites.leftActions)
+                    sideEditorColumn(side: .right, actions: satellites.rightActions)
+                }
+                .opacity(satellites.showFloatingMenu ? 1.0 : 0.45)
+
+                // Available Actions Palette
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Available Shortcuts (\(satellites.unassignedActions.count))")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+
+                    if satellites.unassignedActions.isEmpty {
+                        Text("All shortcuts are currently assigned.")
+                            .font(IsleFont.label)
+                            .foregroundStyle(IsleTheme.textSecondary)
+                    } else {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(satellites.unassignedActions) { action in
+                                HStack(spacing: 10) {
+                                    Image(systemName: action.defaultIcon)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(IsleTheme.shelfSecondary)
+                                        .frame(width: 22)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(action.title)
+                                            .font(IsleFont.bodyMedium)
+                                            .foregroundStyle(IsleTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text("Label: \(action.shortLabel)")
+                                            .font(IsleFont.caption)
+                                            .foregroundStyle(IsleTheme.textTertiary)
+                                    }
+                                    Spacer()
+                                    Button("+ Left") { satellites.add(action, to: .left) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                        .disabled(satellites.leftActions.count >= SatelliteLayoutStore.maxPerSide)
+                                    Button("+ Right") { satellites.add(action, to: .right) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                        .disabled(satellites.rightActions.count >= SatelliteLayoutStore.maxPerSide)
+                                }
+                                .padding(10)
+                                .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(IsleTheme.borderSubtle, lineWidth: 0.8))
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(24)
+        }
+    }
+
+    private func sideEditorColumn(side: SatelliteSide, actions: [SatelliteAction]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(side.rawValue) Side")
+                    .font(IsleFont.title)
+                    .foregroundStyle(IsleTheme.textPrimary)
+                Spacer()
+                Text("\(actions.count)/\(SatelliteLayoutStore.maxPerSide)")
+                    .font(IsleFont.valueMono)
+                    .foregroundStyle(IsleTheme.textSecondary)
+            }
+
+            if actions.isEmpty {
+                Text("No buttons on \(side.rawValue.lowercased()) side. Add one below.")
+                    .font(IsleFont.caption)
+                    .foregroundStyle(IsleTheme.textTertiary)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
+            } else {
+                ForEach(Array(actions.enumerated()), id: \.element.id) { idx, action in
+                    HStack(spacing: 8) {
+                        Image(systemName: action.defaultIcon)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(IsleTheme.shelfAccent)
+                            .frame(width: 18)
+                        Text(action.title)
+                            .font(IsleFont.labelSemibold)
+                            .foregroundStyle(IsleTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer()
+                        Button { satellites.moveUp(action, in: side) } label: {
+                            Image(systemName: "chevron.up").font(.system(size: 10))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(idx == 0)
+
+                        Button { satellites.moveDown(action, in: side) } label: {
+                            Image(systemName: "chevron.down").font(.system(size: 10))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(idx == actions.count - 1)
+
+                        Button { satellites.swapSide(action) } label: {
+                            Image(systemName: "arrow.left.arrow.right").font(.system(size: 10))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .help("Move to \(side == .left ? "Right" : "Left") side")
+
+                        Button { satellites.remove(action) } label: {
+                            Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(IsleTheme.mediaAccent)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(IsleTheme.controlSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(IsleTheme.borderSubtle, lineWidth: 1.0))
     }
 }

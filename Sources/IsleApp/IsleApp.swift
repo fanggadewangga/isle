@@ -94,6 +94,9 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
             NSMenuItem(title: "Isle Settings & Features…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         )
         menu.addItem(
+            NSMenuItem(title: "Customize Floating Menu…", action: #selector(openFloatingMenuSettings), keyEquivalent: "")
+        )
+        menu.addItem(
             NSMenuItem(title: "Homebrew Manager…", action: #selector(openHomebrew), keyEquivalent: "")
         )
         menu.addItem(
@@ -183,6 +186,10 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsWindow() {
         settingsController?.open(initialSection: .catalog)
+    }
+
+    @objc private func openFloatingMenuSettings() {
+        settingsController?.open(initialSection: .floatingMenu)
     }
 
     @objc private func openHomebrew() {
