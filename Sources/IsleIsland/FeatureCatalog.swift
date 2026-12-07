@@ -3,6 +3,7 @@ import IsleCore
 
 public enum FeatureCategory: String, CaseIterable, Identifiable, Sendable {
     case dynamicIsland = "Dynamic Island"
+    case developer = "Developer"
     case systemMonitor = "System monitor"
     case clipboardAndFiles = "Clipboard and files"
     case tools = "Tools"
@@ -12,6 +13,7 @@ public enum FeatureCategory: String, CaseIterable, Identifiable, Sendable {
     public var icon: String {
         switch self {
         case .dynamicIsland: return "rectangle.topthird.inset.filled"
+        case .developer: return "terminal.fill"
         case .systemMonitor: return "chart.xyaxis.line"
         case .clipboardAndFiles: return "doc.on.clipboard"
         case .tools: return "wrench.and.screwdriver"
@@ -96,6 +98,33 @@ public enum FeatureCatalog {
             backedModuleID: nil
         ),
 
+        // Developer
+        IsleFeatureDescriptor(
+            id: "homebrew-manager",
+            title: "Homebrew",
+            subtitle: "Keep Homebrew formulae & casks up to date, upgrade packages, and run cleanup",
+            category: .developer,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "homebrew-manager"
+        ),
+        IsleFeatureDescriptor(
+            id: "env-manager",
+            title: "Environment Variables",
+            subtitle: "Safely manage ~/.zshrc, ~/.zshenv, or project .env variables with automatic secret masking",
+            category: .developer,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "env-manager"
+        ),
+        IsleFeatureDescriptor(
+            id: "port-manager",
+            title: "Port Manager & Kill Process",
+            subtitle: "View active listening TCP ports and processes, and terminate stuck dev servers in 1 click",
+            category: .developer,
+            runtimeCost: .nothingAtRest,
+            isBeta: true,
+            backedModuleID: "port-manager"
+        ),
+
         // System monitor
         IsleFeatureDescriptor(
             id: "system-monitor",
@@ -104,6 +133,14 @@ public enum FeatureCatalog {
             category: .systemMonitor,
             runtimeCost: .checksOnInterval,
             backedModuleID: "system-monitor"
+        ),
+        IsleFeatureDescriptor(
+            id: "disks-monitor",
+            title: "Disks",
+            subtitle: "Inspect internal & external volume usage and safely eject mounted drives",
+            category: .systemMonitor,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "dev-tools"
         ),
         IsleFeatureDescriptor(
             id: "fan-controller",
@@ -168,6 +205,30 @@ public enum FeatureCatalog {
             backedModuleID: "cleaner"
         ),
         IsleFeatureDescriptor(
+            id: "quit-apps",
+            title: "Quit Apps",
+            subtitle: "List running apps to quit one by one, all at once, or all except the front app",
+            category: .tools,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "dev-tools"
+        ),
+        IsleFeatureDescriptor(
+            id: "screen-ocr",
+            title: "Copy Text from Screen (OCR)",
+            subtitle: "Extract text or QR codes from any screen area locally via Apple Vision",
+            category: .tools,
+            runtimeCost: .permissions,
+            backedModuleID: "dev-tools"
+        ),
+        IsleFeatureDescriptor(
+            id: "scratchpad",
+            title: "Scratchpad",
+            subtitle: "Private local pad for short-lived notes saved automatically on disk",
+            category: .tools,
+            runtimeCost: .nothingAtRest,
+            backedModuleID: "dev-tools"
+        ),
+        IsleFeatureDescriptor(
             id: "color-picker",
             title: "Color Picker",
             subtitle: "Sample any pixel on screen and copy its HEX code to clipboard",
@@ -192,6 +253,16 @@ public enum FeatureCatalog {
             subtitle: "Full suite including File Shelf, Clipboard + CleanURL, Cleaner, Fan Control & Clean Mode.",
             icon: "square.grid.2x2.fill",
             featureIDs: allFeatures.map(\.id)
+        ),
+        StarterBundle(
+            id: "developer",
+            title: "Developer",
+            subtitle: "Homebrew, Env Variables, Port Manager, Clipboard + CleanURL, Screen OCR, and Fan Control.",
+            icon: "terminal.fill",
+            featureIDs: [
+                "hardware-control", "liquid-glass", "homebrew-manager", "env-manager",
+                "port-manager", "clipboard", "screen-ocr", "scratchpad", "fan-controller", "system-monitor",
+            ]
         ),
         StarterBundle(
             id: "battery-quiet",

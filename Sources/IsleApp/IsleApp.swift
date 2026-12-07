@@ -56,6 +56,18 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(
             NSMenuItem(title: "Isle Settings & Features…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         )
+        menu.addItem(
+            NSMenuItem(title: "Homebrew Manager…", action: #selector(openHomebrew), keyEquivalent: "")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Environment Variables…", action: #selector(openEnvManager), keyEquivalent: "e")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Port Manager & Kill Process…", action: #selector(openPortManager), keyEquivalent: "")
+        )
+        menu.addItem(
+            NSMenuItem(title: "Copy Text from Screen (OCR)", action: #selector(runScreenOCR), keyEquivalent: "o")
+        )
         menu.addItem(.separator())
         menu.addItem(
             NSMenuItem(title: "Expand / Collapse Isle", action: #selector(toggleIsland), keyEquivalent: "i")
@@ -119,6 +131,22 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettingsWindow() {
         settingsController?.open(initialSection: .catalog)
+    }
+
+    @objc private func openHomebrew() {
+        settingsController?.open(initialSection: .feature("homebrew-manager"))
+    }
+
+    @objc private func openEnvManager() {
+        settingsController?.open(initialSection: .feature("env-manager"))
+    }
+
+    @objc private func openPortManager() {
+        settingsController?.open(initialSection: .feature("port-manager"))
+    }
+
+    @objc private func runScreenOCR() {
+        hub?.devTools.captureAndRecognizeText()
     }
 
     @objc private func toggleIsland() {

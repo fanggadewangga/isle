@@ -138,6 +138,10 @@ public final class IsleHubState: ObservableObject {
     public let clipboard: ClipboardModule
     public let cleaner: CleanerModule
     public let monitor: SystemMonitorModule
+    public let homebrew: HomebrewModule
+    public let envManager: EnvManagerModule
+    public let portProcess: PortProcessModule
+    public let devTools: DevToolsModule
 
     @Published public var activeTab: IslandTab = .media
     @Published public var placement: IslandPlacement
@@ -170,6 +174,10 @@ public final class IsleHubState: ObservableObject {
         self.clipboard = ClipboardModule()
         self.cleaner = CleanerModule()
         self.monitor = SystemMonitorModule()
+        self.homebrew = HomebrewModule()
+        self.envManager = EnvManagerModule()
+        self.portProcess = PortProcessModule()
+        self.devTools = DevToolsModule(bus: bus)
 
         registry.register(nowPlaying)
         registry.register(hardware)
@@ -180,6 +188,10 @@ public final class IsleHubState: ObservableObject {
         registry.register(clipboard)
         registry.register(cleaner)
         registry.register(monitor)
+        registry.register(homebrew)
+        registry.register(envManager)
+        registry.register(portProcess)
+        registry.register(devTools)
 
         // True zero-load: start ONLY installed features persisted by the user
         features.syncRegistry()
@@ -548,15 +560,27 @@ private struct RightExternalSatellitesView: View {
                     help: "Lock Screen immediately"
                 ) { shortcuts.lockScreen() }
 
-                ExternalSatelliteButton(
-                    icon: "camera.viewfinder",
-                    label: "Shot",
-                    active: false,
-                    accent: IsleTheme.clipboardAccent,
-                    darkTextOnActive: true,
-                    liquidGlass: liquidGlass,
-                    help: "Interactive screenshot to clipboard"
-                ) { shortcuts.captureScreenshotToClipboard() }
+                if features.isInstalled("screen-ocr") {
+                    ExternalSatelliteButton(
+                        icon: "text.viewfinder",
+                        label: "OCR",
+                        active: false,
+                        accent: IsleTheme.clipboardAccent,
+                        darkTextOnActive: true,
+                        liquidGlass: liquidGlass,
+                        help: "Copy text or QR code from screen (Vision OCR)"
+                    ) { hub.devTools.captureAndRecognizeText() }
+                } else {
+                    ExternalSatelliteButton(
+                        icon: "camera.viewfinder",
+                        label: "Shot",
+                        active: false,
+                        accent: IsleTheme.clipboardAccent,
+                        darkTextOnActive: true,
+                        liquidGlass: liquidGlass,
+                        help: "Interactive screenshot to clipboard"
+                    ) { shortcuts.captureScreenshotToClipboard() }
+                }
             }
         }
         .frame(width: IsleHubState.satelliteWidth)

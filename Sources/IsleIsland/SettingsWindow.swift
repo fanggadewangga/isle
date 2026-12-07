@@ -113,13 +113,20 @@ public struct IsleSettingsRootView: View {
         case "now-playing": return "music.note"
         case "hardware-control": return "slider.horizontal.3"
         case "liquid-glass": return "drop.halffull"
+        case "homebrew-manager": return "mug.fill"
+        case "env-manager": return "key.horizontal.fill"
+        case "port-manager": return "network"
         case "system-monitor": return "cpu"
+        case "disks-monitor": return "internaldrive.fill"
         case "fan-controller": return "fan.fill"
         case "clipboard": return "doc.on.clipboard"
         case "file-shelf": return "tray.and.arrow.down"
         case "quick-shortcuts": return "bolt.fill"
         case "keyboard-clean": return "keyboard"
         case "cleaner": return "sparkles"
+        case "quit-apps": return "xmark.app"
+        case "screen-ocr": return "text.viewfinder"
+        case "scratchpad": return "note.text"
         default: return "gearshape"
         }
     }
@@ -151,7 +158,10 @@ private struct FeaturesCatalogView: View {
                         .font(IsleFont.title)
                         .foregroundStyle(IsleTheme.textPrimary)
 
-                    HStack(spacing: 12) {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                        spacing: 12
+                    ) {
                         ForEach(FeatureCatalog.starterBundles) { bundle in
                             VStack(alignment: .leading, spacing: 8) {
                                 ZStack {
@@ -411,6 +421,20 @@ private struct FeatureDetailRouterView: View {
                 }
 
                 switch featureID {
+                case "homebrew-manager":
+                    HomebrewDetailSettingsView(homebrew: hub.homebrew)
+                case "env-manager":
+                    EnvManagerDetailSettingsView(envManager: hub.envManager)
+                case "port-manager":
+                    PortProcessDetailSettingsView(portProcess: hub.portProcess)
+                case "disks-monitor":
+                    DisksDetailSettingsView(devTools: hub.devTools)
+                case "quit-apps":
+                    QuitAppsDetailSettingsView(devTools: hub.devTools)
+                case "screen-ocr":
+                    ScreenOCRDetailSettingsView(devTools: hub.devTools)
+                case "scratchpad":
+                    ScratchpadDetailSettingsView(devTools: hub.devTools)
                 case "fan-controller":
                     FanDetailSettingsView(fanController: hub.fanController)
                 case "cleaner":
@@ -777,5 +801,523 @@ private struct GenericFeatureDetailView: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+// MARK: - Developer & Vorssaint-Inspired Detail Pages
+
+private struct HomebrewDetailSettingsView: View {
+    @ObservedObject var homebrew: HomebrewModule
+
+    var body: some View {
+        let q = homebrew.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filteredFormulae = q.isEmpty ? homebrew.formulae : homebrew.formulae.filter { $0.lowercased().contains(q) }
+        let filteredCasks = q.isEmpty ? homebrew.casks : homebrew.casks.filter { $0.lowercased().contains(q) }
+
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Button(homebrew.isBusy ? "Working..." : "Refresh") { homebrew.refresh() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IsleTheme.shelfAccent)
+                    .disabled(homebrew.isBusy)
+
+                if !homebrew.outdated.isEmpty {
+                    Button("Upgrade All (\(homebrew.outdated.count))") { homebrew.upgradeAll() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(IsleTheme.clipboardAccent)
+                        .disabled(homebrew.isBusy)
+                }
+
+                Button("Brew Cleanup") { homebrew.cleanup() }
+                    .buttonStyle(.bordered)
+                    .disabled(homebrew.isBusy)
+
+                Spacer()
+                TextField("Filter packages...", text: $homebrew.searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 200)
+            }
+
+            if !homebrew.logOutput.isEmpty {
+                Text(homebrew.logOutput)
+                    .font(IsleFont.label)
+                    .foregroundStyle(IsleTheme.shelfSecondary)
+                    .lineLimit(2)
+            }
+
+            if !homebrew.outdated.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Outdated Packages (\(homebrew.outdated.count))")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                    ForEach(homebrew.outdated) { pkg in
+                        HStack {
+                            Text(pkg.kind)
+                                .font(IsleFont.micro)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 2)
+                                .background(pkg.kind == "Cask" ? IsleTheme.cleanerAccent : IsleTheme.shelfAccent, in: Capsule())
+                            Text(pkg.name)
+                                .font(IsleFont.bodyMedium)
+                                .foregroundStyle(IsleTheme.textPrimary)
+                            Spacer()
+                            Text("\(pkg.installedVersion) → \(pkg.latestVersion ?? "latest")")
+                                .font(IsleFont.valueMono)
+                                .foregroundStyle(IsleTheme.systemAccent)
+                            Button("Upgrade") { homebrew.upgradePackage(pkg) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(homebrew.isBusy)
+                        }
+                        .padding(10)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                }
+            }
+
+            if !filteredFormulae.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Installed Formulae (\(filteredFormulae.count))")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                    ForEach(filteredFormulae.prefix(40), id: \.self) { name in
+                        HStack {
+                            Text(name).font(IsleFont.body).foregroundStyle(IsleTheme.textPrimary)
+                            Spacer()
+                            Button("Uninstall") { homebrew.uninstallPackage(name: name, isCask: false) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(homebrew.isBusy)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+
+            if !filteredCasks.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Installed Casks (\(filteredCasks.count))")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                    ForEach(filteredCasks.prefix(40), id: \.self) { name in
+                        HStack {
+                            Text(name).font(IsleFont.body).foregroundStyle(IsleTheme.textPrimary)
+                            Spacer()
+                            Button("Uninstall") { homebrew.uninstallPackage(name: name, isCask: true) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .disabled(homebrew.isBusy)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+            }
+        }
+        .onAppear {
+            if homebrew.formulae.isEmpty && !homebrew.isBusy {
+                homebrew.refresh()
+            }
+        }
+    }
+}
+
+private struct EnvManagerDetailSettingsView: View {
+    @ObservedObject var envManager: EnvManagerModule
+    @State private var newKey: String = ""
+    @State private var newValue: String = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            // File Selector Bar
+            HStack(spacing: 8) {
+                ForEach(envManager.presetProfiles, id: \.path) { profile in
+                    let active = envManager.selectedFilePath == profile.path
+                    Button(profile.label) {
+                        envManager.selectedFilePath = profile.path
+                        envManager.loadSelectedFile()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(active ? IsleTheme.shelfAccent : IsleTheme.controlSurface)
+                    .controlSize(.small)
+                }
+
+                Button("Open .env File…") { envManager.chooseProjectDotEnvFile() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                Spacer()
+                Button("Reload") { envManager.loadSelectedFile() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            Text("Active file: \(envManager.selectedFilePath)")
+                .font(IsleFont.caption)
+                .foregroundStyle(IsleTheme.textSecondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            // Add / Update Variable Form
+            HStack(spacing: 8) {
+                TextField("KEY (e.g. API_BASE_URL)", text: $newKey)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 210)
+                TextField("Value", text: $newValue)
+                    .textFieldStyle(.roundedBorder)
+                Button("Save Variable") {
+                    envManager.upsertVariable(key: newKey, value: newValue)
+                    newKey = ""
+                    newValue = ""
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(IsleTheme.clipboardAccent)
+                .disabled(newKey.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(12)
+            .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+            HStack {
+                TextField("Filter variables...", text: $envManager.searchQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 260)
+                Spacer()
+                if !envManager.statusMessage.isEmpty {
+                    Text(envManager.statusMessage)
+                        .font(IsleFont.caption)
+                        .foregroundStyle(IsleTheme.shelfSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+
+            // Variable Rows
+            VStack(spacing: 6) {
+                ForEach(envManager.filteredEntries) { entry in
+                    let isRevealed = envManager.revealedKeys.contains(entry.key)
+                    HStack(spacing: 10) {
+                        Text(entry.key)
+                            .font(IsleFont.valueMono)
+                            .foregroundStyle(IsleTheme.textPrimary)
+                            .lineLimit(1)
+                            .frame(width: 190, alignment: .leading)
+
+                        Text(entry.isSecret && !isRevealed ? "••••••••••••" : entry.value)
+                            .font(IsleFont.label)
+                            .foregroundStyle(entry.isSecret && !isRevealed ? IsleTheme.textTertiary : IsleTheme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+
+                        Spacer()
+
+                        if entry.isManaged {
+                            Text("Isle")
+                                .font(IsleFont.micro)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(IsleTheme.shelfAccent, in: Capsule())
+                        }
+
+                        if entry.isSecret {
+                            Button {
+                                envManager.toggleReveal(entry.key)
+                            } label: {
+                                Image(systemName: isRevealed ? "eye.slash" : "eye")
+                                    .font(.system(size: 11))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+
+                        Button("Copy") { envManager.copyValue(entry) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                        if entry.isManaged {
+                            Button {
+                                envManager.deleteVariable(entry)
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(IsleTheme.mediaAccent)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(10)
+                    .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+
+            Text("Safe editing: Isle only writes inside `# >>> isle-env >>>` blocks for shell profiles (leaving your scripts untouched) and keeps a `.isle.bak` backup before every write.")
+                .font(IsleFont.caption)
+                .foregroundStyle(IsleTheme.textTertiary)
+        }
+        .onAppear { envManager.loadSelectedFile() }
+    }
+}
+
+private struct PortProcessDetailSettingsView: View {
+    @ObservedObject var portProcess: PortProcessModule
+    @State private var mode: Int = 0 // 0 = Ports, 1 = Processes
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Picker("", selection: $mode) {
+                    Text("Listening Ports (\(portProcess.ports.count))").tag(0)
+                    Text("Processes").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 280)
+
+                TextField("Filter port, name, or PID...", text: $portProcess.searchQuery)
+                    .textFieldStyle(.roundedBorder)
+
+                Button("Refresh") { portProcess.refresh() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IsleTheme.shelfAccent)
+            }
+
+            if !portProcess.statusMessage.isEmpty {
+                Text(portProcess.statusMessage)
+                    .font(IsleFont.caption)
+                    .foregroundStyle(IsleTheme.shelfSecondary)
+            }
+
+            if mode == 0 {
+                VStack(spacing: 6) {
+                    ForEach(portProcess.filteredPorts) { entry in
+                        HStack(spacing: 10) {
+                            Text(":\(entry.port)")
+                                .font(IsleFont.valueMono)
+                                .foregroundStyle(IsleTheme.clipboardAccent)
+                                .frame(width: 64, alignment: .leading)
+                            Text(entry.processName)
+                                .font(IsleFont.bodyMedium)
+                                .foregroundStyle(IsleTheme.textPrimary)
+                            Text("PID \(entry.pid)")
+                                .font(IsleFont.caption)
+                                .foregroundStyle(IsleTheme.textSecondary)
+                            Spacer()
+                            Button("Kill") { portProcess.terminate(pid: entry.pid, force: false) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            Button("Force") { portProcess.terminate(pid: entry.pid, force: true) }
+                                .buttonStyle(.borderedProminent)
+                                .tint(IsleTheme.mediaAccent)
+                                .controlSize(.small)
+                        }
+                        .padding(10)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                }
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(portProcess.filteredProcesses) { proc in
+                        HStack(spacing: 10) {
+                            Text(proc.name)
+                                .font(IsleFont.bodyMedium)
+                                .foregroundStyle(IsleTheme.textPrimary)
+                                .lineLimit(1)
+                            Text("PID \(proc.id)")
+                                .font(IsleFont.caption)
+                                .foregroundStyle(IsleTheme.textSecondary)
+                            Spacer()
+                            Text(String(format: "%.1f%% CPU • %.0f MB", proc.cpuPercent, proc.memoryMB))
+                                .font(IsleFont.valueMono)
+                                .foregroundStyle(IsleTheme.textSecondary)
+                            Button("Quit") { portProcess.terminate(pid: proc.id, force: false) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            Button("Force") { portProcess.terminate(pid: proc.id, force: true) }
+                                .buttonStyle(.borderedProminent)
+                                .tint(IsleTheme.mediaAccent)
+                                .controlSize(.small)
+                        }
+                        .padding(10)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    }
+                }
+            }
+        }
+        .onAppear { portProcess.refresh() }
+    }
+}
+
+private struct DisksDetailSettingsView: View {
+    @ObservedObject var devTools: DevToolsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Mounted Volumes")
+                    .font(IsleFont.title)
+                    .foregroundStyle(IsleTheme.textPrimary)
+                Spacer()
+                Button("Refresh") { devTools.refreshVolumes() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            ForEach(devTools.volumes) { vol in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Image(systemName: vol.isExternal ? "externaldrive.fill" : "internaldrive.fill")
+                            .foregroundStyle(vol.isExternal ? IsleTheme.systemAccent : IsleTheme.shelfAccent)
+                        Text(vol.name)
+                            .font(IsleFont.bodyMedium)
+                            .foregroundStyle(IsleTheme.textPrimary)
+                        Spacer()
+                        Text("\(ByteCountFormatter.string(fromByteCount: vol.availableBytes, countStyle: .file)) free of \(ByteCountFormatter.string(fromByteCount: vol.totalBytes, countStyle: .file))")
+                            .font(IsleFont.valueMono)
+                            .foregroundStyle(IsleTheme.textSecondary)
+                        if vol.isExternal {
+                            Button("Eject") { devTools.ejectVolume(at: vol.path) }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    }
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(IsleTheme.controlSurface)
+                            Capsule()
+                                .fill(vol.usedFraction > 0.9 ? IsleTheme.mediaAccent : IsleTheme.shelfAccent)
+                                .frame(width: max(6, geo.size.width * CGFloat(vol.usedFraction)))
+                        }
+                    }
+                    .frame(height: 6)
+                }
+                .padding(14)
+                .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+        }
+        .onAppear { devTools.refreshVolumes() }
+    }
+}
+
+private struct QuitAppsDetailSettingsView: View {
+    @ObservedObject var devTools: DevToolsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Button("Refresh List") { devTools.refreshRunningApps() }
+                    .buttonStyle(.bordered)
+                Button("Quit Others (Keep Front App)") { devTools.quitOtherApps() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IsleTheme.systemAccent)
+                Button("Quit All Listed") { devTools.quitAllApps() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(IsleTheme.mediaAccent)
+            }
+
+            VStack(spacing: 6) {
+                ForEach(devTools.runningApps) { app in
+                    HStack {
+                        Text(app.name)
+                            .font(IsleFont.bodyMedium)
+                            .foregroundStyle(IsleTheme.textPrimary)
+                        if app.isFrontmost {
+                            Text("Front")
+                                .font(IsleFont.micro)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(IsleTheme.shelfAccent, in: Capsule())
+                        }
+                        Spacer()
+                        Text(app.bundleID)
+                            .font(IsleFont.caption)
+                            .foregroundStyle(IsleTheme.textTertiary)
+                        Button("Quit") { devTools.quitApp(pid: app.id) }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                    }
+                    .padding(10)
+                    .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+            }
+        }
+        .onAppear { devTools.refreshRunningApps() }
+    }
+}
+
+private struct ScreenOCRDetailSettingsView: View {
+    @ObservedObject var devTools: DevToolsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Button("Capture Text or QR from Screen") {
+                    devTools.captureAndRecognizeText()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(IsleTheme.clipboardAccent)
+
+                if !devTools.statusMessage.isEmpty {
+                    Text(devTools.statusMessage)
+                        .font(IsleFont.label)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                }
+            }
+
+            if !devTools.lastOCRResult.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Last Extracted Text")
+                        .font(IsleFont.labelSemibold)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                    Text(devTools.lastOCRResult)
+                        .font(IsleFont.body)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+        }
+    }
+}
+
+private struct ScratchpadDetailSettingsView: View {
+    @ObservedObject var devTools: DevToolsModule
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Auto-saved locally (`0600` private permissions)")
+                    .font(IsleFont.caption)
+                    .foregroundStyle(IsleTheme.textSecondary)
+                Spacer()
+                Button("Copy All") {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(devTools.scratchpadText, forType: .string)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button("Clear") { devTools.scratchpadText = "" }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            TextEditor(text: $devTools.scratchpadText)
+                .font(.system(size: 13, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .padding(10)
+                .frame(minHeight: 340)
+                .background(IsleTheme.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(IsleTheme.borderSubtle, lineWidth: 1.0)
+                )
+        }
     }
 }
