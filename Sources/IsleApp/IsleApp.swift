@@ -84,7 +84,7 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
 
         let island = IslandPanel(contentRect: frame)
         let root = IslandRootView(hub: hub)
-        island.contentView = NSHostingView(rootView: root)
+        island.contentView = FirstMouseHostingView(rootView: root)
         island.orderFrontRegardless()
         panel = island
 

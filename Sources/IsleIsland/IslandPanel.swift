@@ -85,6 +85,15 @@ public struct NotchShape: InsettableShape {
     }
 }
 
+/// Hosting view that accepts first-mouse events so lightweight trackpad Tap-to-Click
+/// immediately triggers SwiftUI buttons on a non-activating panel without requiring a deep/second press.
+@MainActor
+public final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
 /// Borderless, non-activating NSPanel anchored at the MacBook notch (or top floating pill).
 @MainActor
 public final class IslandPanel: NSPanel {
@@ -98,6 +107,7 @@ public final class IslandPanel: NSPanel {
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
         hidesOnDeactivate = false
+        acceptsMouseMovedEvents = true
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -538,6 +548,7 @@ private struct ExternalSatelliteButton: View {
                 accent: accent,
                 liquidGlass: liquidGlass
             )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .help(help)
@@ -869,6 +880,7 @@ private struct ExpandedHeaderView: View {
                 .frame(width: 22, height: 22)
                 .background(active ? activeColor : IsleTheme.controlSurface, in: Circle())
                 .overlay(Circle().stroke(active ? Color.white.opacity(0.2) : IsleTheme.borderSubtle, lineWidth: 0.7))
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -972,6 +984,7 @@ private struct SegmentedTabBarView: View {
                                 .matchedGeometryEffect(id: "isle-active-tab", in: tabNamespace)
                         }
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

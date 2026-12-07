@@ -127,14 +127,16 @@ public final class IslandHoverController {
                     expandTask = nil
                     hub.activeTab = .shelf
                     hub.bus.setExpanded(true)
+                    if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
                 } else if expandTask == nil {
                     expandTask = Task { @MainActor [weak self] in
                         try? await Task.sleep(nanoseconds: 100_000_000)
-                        guard !Task.isCancelled, let self else { return }
+                        guard !Task.isCancelled, let self, let panel = self.panel else { return }
                         let latestPoint = NSEvent.mouseLocation
                         let latestTrigger = NotchGeometry.hoverTriggerRect(from: self.hub.placement)
                         if latestTrigger.contains(latestPoint) {
                             self.hub.bus.setExpanded(true)
+                            if panel.ignoresMouseEvents { panel.ignoresMouseEvents = false }
                         }
                         self.expandTask = nil
                     }
