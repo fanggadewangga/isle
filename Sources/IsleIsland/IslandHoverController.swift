@@ -80,9 +80,12 @@ public final class IslandHoverController {
         )
 
         // Diff-guard: only call into WindowServer when ignoresMouseEvents actually flips.
+        let peekActiveRect = hub.isHoveringNotch
+            ? triggerRect.union(currentVisibleRect.insetBy(dx: -6, dy: -6))
+            : triggerRect
         let hitRect = hub.bus.mode == .expanded
             ? currentVisibleRect.insetBy(dx: -6, dy: -6)
-            : triggerRect
+            : peekActiveRect
         let shouldIgnore = !hitRect.contains(point)
         if panel.ignoresMouseEvents != shouldIgnore {
             panel.ignoresMouseEvents = shouldIgnore
@@ -122,7 +125,7 @@ public final class IslandHoverController {
         } else {
             collapseTask?.cancel()
             collapseTask = nil
-            if triggerRect.contains(point) {
+            if peekActiveRect.contains(point) {
                 if isDragging {
                     // Dragging files onto the notch still opens Shelf immediately for effortless drop
                     expandTask?.cancel()

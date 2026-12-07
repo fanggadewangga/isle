@@ -246,14 +246,14 @@ public final class IsleHubState: ObservableObject {
         case .collapsed:
             if placement.hasPhysicalNotch {
                 if isHoveringNotch {
-                    return CGSize(width: placement.notchRect.width + 28, height: placement.notchRect.height + 7)
+                    return CGSize(width: placement.notchRect.width + 72, height: placement.notchRect.height + 22)
                 }
                 return CGSize(width: placement.notchRect.width, height: placement.notchRect.height)
             }
-            return isHoveringNotch ? CGSize(width: 170, height: 14) : CGSize(width: 140, height: 6)
+            return isHoveringNotch ? CGSize(width: 220, height: 26) : CGSize(width: 140, height: 6)
         case .compact:
-            let extraW: CGFloat = isHoveringNotch ? 16 : 0
-            let extraH: CGFloat = isHoveringNotch ? 4 : 0
+            let extraW: CGFloat = isHoveringNotch ? 24 : 0
+            let extraH: CGFloat = isHoveringNotch ? 8 : 0
             if placement.hasPhysicalNotch {
                 return CGSize(width: placement.centerClearWidth + 220 + extraW, height: notchH + extraH)
             }
@@ -320,8 +320,8 @@ public struct IslandRootView: View {
         switch bus.mode {
         case .expanded: return 12
         case .hud: return 10
-        case .compact: return isHoveringNotch ? 9 : 8
-        case .collapsed: return isHoveringNotch ? 8 : 6
+        case .compact: return isHoveringNotch ? 10 : 8
+        case .collapsed: return isHoveringNotch ? 11 : 6
         }
     }
 
@@ -329,8 +329,8 @@ public struct IslandRootView: View {
         switch bus.mode {
         case .expanded: return 24
         case .hud: return 18
-        case .compact: return isHoveringNotch ? 14 : 12
-        case .collapsed: return isHoveringNotch ? 13 : 10
+        case .compact: return isHoveringNotch ? 15 : 12
+        case .collapsed: return isHoveringNotch ? 17 : 10
         }
     }
 
@@ -411,6 +411,7 @@ public struct IslandRootView: View {
 
         let isCollapsed = (bus.mode == .collapsed)
         let shouldHide = isCollapsed && !hub.isHoveringNotch
+        let isHoveringPeek = hub.isHoveringNotch && !isExpandedLike
 
         if isNotched {
             let shape = NotchShape(topCornerRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
@@ -420,12 +421,13 @@ public struct IslandRootView: View {
                     liquidGlassEnabled: hub.liquidGlassEnabled,
                     isExpanded: isExpandedLike,
                     isCollapsed: isCollapsed,
+                    isHoveringPeek: isHoveringPeek,
                     isDropTargeted: hub.isDropTargeted,
                     isNotched: true
                 )
 
                 modeContent
-                    .padding(.horizontal, earInset + 14)
+                    .padding(.horizontal, earInset + (isCollapsed ? 6 : 14))
                     .padding(.bottom, bus.mode == .expanded ? 14 : 0)
             }
             .frame(width: size.width, height: size.height, alignment: .top)
@@ -441,6 +443,7 @@ public struct IslandRootView: View {
                     liquidGlassEnabled: hub.liquidGlassEnabled,
                     isExpanded: isExpandedLike,
                     isCollapsed: isCollapsed,
+                    isHoveringPeek: isHoveringPeek,
                     isDropTargeted: hub.isDropTargeted,
                     isNotched: false
                 )
@@ -461,14 +464,43 @@ public struct IslandRootView: View {
     private var modeContent: some View {
         switch bus.mode {
         case .collapsed:
-            // Hidden behind notch at rest; subtly peeks on hover and expands fully when tapped/clicked.
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    hub.isHoveringNotch = false
-                    bus.setExpanded(true)
+            // Hidden behind notch at rest; peeks cleanly on hover with high-contrast cue even on pure-black menu bars.
+            ZStack {
+                if hub.isHoveringNotch {
+                    VStack(spacing: 0) {
+                        if hub.placement.hasPhysicalNotch {
+                            // Subtle side wing accents outside the physical notch bezel
+                            HStack(spacing: 0) {
+                                Circle()
+                                    .fill(IsleTheme.systemAccent)
+                                    .frame(width: 6, height: 6)
+                                    .shadow(color: IsleTheme.systemAccent.opacity(0.7), radius: 3)
+                                Spacer(minLength: hub.placement.centerClearWidth)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(Color.white.opacity(0.82))
+                            }
+                            .padding(.horizontal, 4)
+                            .frame(height: max(hub.placement.topClearHeight, 32))
+                        }
+
+                        Spacer(minLength: 0)
+
+                        // Bottom peek lip grabber bar — immediately signals clickable Dynamic Island
+                        Capsule()
+                            .fill(Color.white.opacity(0.75))
+                            .frame(width: 46, height: 3.5)
+                            .padding(.bottom, 7)
+                    }
+                    .transition(.opacity)
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                hub.isHoveringNotch = false
+                bus.setExpanded(true)
+            }
         case let .compact(label):
             CompactPillView(
                 hub: hub,

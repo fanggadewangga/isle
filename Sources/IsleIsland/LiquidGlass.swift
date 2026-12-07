@@ -39,6 +39,7 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
     public let liquidGlassEnabled: Bool
     public let isExpanded: Bool
     public let isCollapsed: Bool
+    public let isHoveringPeek: Bool
     public let isDropTargeted: Bool
     public let isNotched: Bool
 
@@ -47,6 +48,7 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
         liquidGlassEnabled: Bool,
         isExpanded: Bool,
         isCollapsed: Bool = false,
+        isHoveringPeek: Bool = false,
         isDropTargeted: Bool,
         isNotched: Bool
     ) {
@@ -54,6 +56,7 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
         self.liquidGlassEnabled = liquidGlassEnabled
         self.isExpanded = isExpanded
         self.isCollapsed = isCollapsed
+        self.isHoveringPeek = isHoveringPeek
         self.isDropTargeted = isDropTargeted
         self.isNotched = isNotched
     }
@@ -61,21 +64,37 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
     public var body: some View {
         let showGlass = liquidGlassEnabled && isExpanded && !isCollapsed
         let solidOpacity: Double = showGlass ? 0.72 : 1.0
+        let peekSurface = Color(red: 0.068, green: 0.075, blue: 0.094) // #111318 — visibly separates from #000000 menu bars
+        let fillColor: Color = {
+            if isHoveringPeek { return peekSurface }
+            if isNotched && !isExpanded { return Color.black }
+            return IsleTheme.islandBase
+        }()
 
         ZStack {
             // Persistent single WindowServer blur pass (toggled via alpha/state, never torn down)
             VisualEffectBackdrop(isActive: showGlass)
                 .clipShape(shape)
 
-            // Solid OLED tint layer — blends seamlessly into black hardware notch when compact/collapsed
-            shape.fill(
-                (isNotched && !isExpanded ? Color.black : IsleTheme.islandBase)
-                    .opacity(solidOpacity)
-            )
+            // Solid OLED tint layer — blends seamlessly into black hardware notch at rest,
+            // and elevates subtly on hover-peek so it stands out even on pure-black menu bars.
+            shape.fill(fillColor.opacity(solidOpacity))
 
-            // No visible border in collapsed or compact notch mode so it merges cleanly with the physical bezel
             if isDropTargeted {
                 shape.strokeBorder(IsleTheme.shelfAccent, lineWidth: 1.8)
+            } else if isHoveringPeek {
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.22),
+                            Color.white.opacity(0.46),
+                            Color.white.opacity(0.56),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1.25
+                )
             } else if showGlass {
                 shape
                     .strokeBorder(
