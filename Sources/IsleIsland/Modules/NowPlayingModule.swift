@@ -4,8 +4,8 @@ import IsleCore
 @MainActor
 public final class NowPlayingModule: ObservableObject, IsleModule {
     public let id = "now-playing"
-    public let title = "Now Playing & Volume HUD"
-    public let summary = "Controls Spotify & Apple Music and displays volume HUD in the notch"
+    public let title = "Now Playing"
+    public let summary = "Controls Spotify & Apple Music playback directly from the notch"
     public let requiredPermissions: [RequiredPermission] = [.automation]
 
     @Published public private(set) var isRunning = false
@@ -13,7 +13,6 @@ public final class NowPlayingModule: ObservableObject, IsleModule {
     @Published public private(set) var artist: String = ""
     @Published public private(set) var sourceApp: String = ""
     @Published public private(set) var isPlaying = false
-    @Published public var volumeLevel: Double = 0.5
 
     private weak var bus: IslandEventBus?
     private var pollTask: Task<Void, Never>?
@@ -54,14 +53,6 @@ public final class NowPlayingModule: ObservableObject, IsleModule {
     public func previousTrack() {
         let target = sourceApp.isEmpty ? "Spotify" : sourceApp
         runAppleScriptAsync("if application \"\(target)\" is running then tell application \"\(target)\" to previous track")
-    }
-
-    public func setSystemVolume(_ level: Double) {
-        let clamped = min(max(level, 0.0), 1.0)
-        volumeLevel = clamped
-        let pct = Int((clamped * 100.0).rounded())
-        runAppleScriptAsync("set volume output volume \(pct)")
-        bus?.showHUD(title: "Volume \(pct)%", level: clamped)
     }
 
     private func refreshMediaState() async {
