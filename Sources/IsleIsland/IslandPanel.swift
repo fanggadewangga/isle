@@ -128,6 +128,7 @@ public final class IsleHubState: ObservableObject {
 
     public let registry: ModuleRegistry
     public let bus: IslandEventBus
+    public let features: FeatureManager
     public let nowPlaying: NowPlayingModule
     public let hardware: HardwareControlModule
     public let shortcuts: QuickShortcutsModule
@@ -144,6 +145,9 @@ public final class IsleHubState: ObservableObject {
     @Published public var isDropTargeted: Bool = false
     @Published public var isEditingSearch: Bool = false
     @Published public var liquidGlassEnabled: Bool = true
+    @Published public var selectedSettingsSection: SettingsSection = .catalog
+
+    public var onOpenSettings: ((SettingsSection) -> Void)?
 
     public init(
         registry: ModuleRegistry,
@@ -155,6 +159,7 @@ public final class IsleHubState: ObservableObject {
     ) {
         self.registry = registry
         self.bus = bus
+        self.features = FeatureManager(registry: registry)
         self.placement = placement
         self.nowPlaying = NowPlayingModule(bus: bus)
         self.hardware = HardwareControlModule(bus: bus)
@@ -176,15 +181,39 @@ public final class IsleHubState: ObservableObject {
         registry.register(cleaner)
         registry.register(monitor)
 
-        registry.setEnabled(true, for: nowPlaying.id)
-        registry.setEnabled(true, for: hardware.id)
-        registry.setEnabled(true, for: shortcuts.id)
-        registry.setEnabled(true, for: keyboardClean.id)
-        registry.setEnabled(true, for: fanController.id)
-        registry.setEnabled(true, for: fileShelf.id)
-        registry.setEnabled(true, for: clipboard.id)
-        registry.setEnabled(true, for: cleaner.id)
-        registry.setEnabled(true, for: monitor.id)
+        // True zero-load: start ONLY installed features persisted by the user
+        features.syncRegistry()
+        liquidGlassEnabled = features.isInstalled("liquid-glass")
+        if let first = visibleTabs.first {
+            activeTab = first
+        }
+    }
+
+    /// Tabs currently visible inside the Dynamic Island based on installed dynamic features.
+    public var visibleTabs: [IslandTab] {
+        var result: [IslandTab] = []
+        if features.isInstalled("now-playing") { result.append(.media) }
+        if features.isInstalled("file-shelf") { result.append(.shelf) }
+        if features.isInstalled("clipboard") { result.append(.clipboard) }
+        if features.isInstalled("cleaner") { result.append(.cleaner) }
+        if features.isInstalled("system-monitor") || features.isInstalled("fan-controller") {
+            result.append(.system)
+        }
+        return result
+    }
+
+    public func syncAfterFeatureChange() {
+        liquidGlassEnabled = features.isInstalled("liquid-glass")
+        let tabs = visibleTabs
+        if !tabs.contains(activeTab), let first = tabs.first {
+            activeTab = first
+        }
+        objectWillChange.send()
+    }
+
+    public func openSettings(_ section: SettingsSection = .catalog) {
+        bus.setExpanded(false)
+        onOpenSettings?(section)
     }
 
     public var islandCoreSize: CGSize {
@@ -273,6 +302,7 @@ public struct IslandRootView: View {
             HStack(alignment: .top, spacing: IsleHubState.satelliteGap) {
                 if bus.mode == .expanded {
                     LeftExternalSatellitesView(
+                        features: hub.features,
                         shortcuts: hub.shortcuts,
                         keyboardClean: hub.keyboardClean,
                         monitor: hub.monitor,
@@ -287,6 +317,7 @@ public struct IslandRootView: View {
                 if bus.mode == .expanded {
                     RightExternalSatellitesView(
                         hub: hub,
+                        features: hub.features,
                         fanController: hub.fanController,
                         monitor: hub.monitor,
                         shortcuts: hub.shortcuts,
@@ -406,6 +437,7 @@ public struct IslandRootView: View {
 // MARK: - Isolated External Floating Satellites
 
 private struct LeftExternalSatellitesView: View {
+    @ObservedObject var features: FeatureManager
     @ObservedObject var shortcuts: QuickShortcutsModule
     @ObservedObject var keyboardClean: KeyboardCleanModule
     @ObservedObject var monitor: SystemMonitorModule
@@ -414,45 +446,53 @@ private struct LeftExternalSatellitesView: View {
     var body: some View {
         let pickedColor = monitor.lastPickedHex.flatMap { IsleTheme.color(fromHex: $0) }
         VStack(spacing: 8) {
-            ExternalSatelliteButton(
-                icon: shortcuts.dndActive ? "moon.fill" : "moon",
-                label: "DND",
-                active: shortcuts.dndActive,
-                accent: IsleTheme.cleanerAccent,
-                darkTextOnActive: false,
-                liquidGlass: liquidGlass,
-                help: "Toggle Do Not Disturb (Focus)"
-            ) { shortcuts.toggleDoNotDisturb() }
+            if features.isInstalled("quick-shortcuts") {
+                ExternalSatelliteButton(
+                    icon: shortcuts.dndActive ? "moon.fill" : "moon",
+                    label: "DND",
+                    active: shortcuts.dndActive,
+                    accent: IsleTheme.cleanerAccent,
+                    darkTextOnActive: false,
+                    liquidGlass: liquidGlass,
+                    help: "Toggle Do Not Disturb (Focus)"
+                ) { shortcuts.toggleDoNotDisturb() }
+            }
 
-            ExternalSatelliteButton(
-                icon: keyboardClean.isLocked ? "lock.fill" : "keyboard",
-                label: "Clean",
-                active: keyboardClean.isLocked,
-                accent: IsleTheme.mediaAccent,
-                darkTextOnActive: false,
-                liquidGlass: liquidGlass,
-                help: "Keyboard Clean Mode — lock keys to wipe MacBook"
-            ) { keyboardClean.toggleLock(durationSeconds: 60) }
+            if features.isInstalled("keyboard-clean") {
+                ExternalSatelliteButton(
+                    icon: keyboardClean.isLocked ? "lock.fill" : "keyboard",
+                    label: "Clean",
+                    active: keyboardClean.isLocked,
+                    accent: IsleTheme.mediaAccent,
+                    darkTextOnActive: false,
+                    liquidGlass: liquidGlass,
+                    help: "Keyboard Clean Mode — lock keys to wipe MacBook"
+                ) { keyboardClean.toggleLock(durationSeconds: 60) }
+            }
 
-            ExternalSatelliteButton(
-                icon: "eyedropper",
-                label: "Color",
-                active: pickedColor != nil,
-                accent: pickedColor ?? IsleTheme.shelfSecondary,
-                darkTextOnActive: false,
-                liquidGlass: liquidGlass,
-                help: "Color Picker — copy screen HEX to clipboard"
-            ) { monitor.pickColorToClipboard() }
+            if features.isInstalled("color-picker") {
+                ExternalSatelliteButton(
+                    icon: "eyedropper",
+                    label: "Color",
+                    active: pickedColor != nil,
+                    accent: pickedColor ?? IsleTheme.shelfSecondary,
+                    darkTextOnActive: false,
+                    liquidGlass: liquidGlass,
+                    help: "Color Picker — copy screen HEX to clipboard"
+                ) { monitor.pickColorToClipboard() }
+            }
 
-            ExternalSatelliteButton(
-                icon: shortcuts.isDarkMode ? "moon.stars.fill" : "sun.max.fill",
-                label: shortcuts.isDarkMode ? "Dark" : "Light",
-                active: false,
-                accent: IsleTheme.shelfAccent,
-                darkTextOnActive: false,
-                liquidGlass: liquidGlass,
-                help: "Toggle macOS Dark / Light Mode"
-            ) { shortcuts.toggleDarkMode() }
+            if features.isInstalled("quick-shortcuts") {
+                ExternalSatelliteButton(
+                    icon: shortcuts.isDarkMode ? "moon.stars.fill" : "sun.max.fill",
+                    label: shortcuts.isDarkMode ? "Dark" : "Light",
+                    active: false,
+                    accent: IsleTheme.shelfAccent,
+                    darkTextOnActive: false,
+                    liquidGlass: liquidGlass,
+                    help: "Toggle macOS Dark / Light Mode"
+                ) { shortcuts.toggleDarkMode() }
+            }
         }
         .frame(width: IsleHubState.satelliteWidth)
     }
@@ -460,6 +500,7 @@ private struct LeftExternalSatellitesView: View {
 
 private struct RightExternalSatellitesView: View {
     let hub: IsleHubState
+    @ObservedObject var features: FeatureManager
     @ObservedObject var fanController: FanControllerModule
     @ObservedObject var monitor: SystemMonitorModule
     @ObservedObject var shortcuts: QuickShortcutsModule
@@ -468,49 +509,55 @@ private struct RightExternalSatellitesView: View {
     var body: some View {
         let fanActive = !fanController.isAllAuto && !fanController.isFanlessMac
         VStack(spacing: 8) {
-            ExternalSatelliteButton(
-                icon: "fan.fill",
-                label: fanController.isFanlessMac ? "Temp" : "Fan",
-                active: fanActive,
-                accent: IsleTheme.shelfAccent,
-                darkTextOnActive: false,
-                liquidGlass: liquidGlass,
-                help: "Fan Controller (Left / Right / Auto)"
-            ) {
-                withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
-                    hub.activeTab = .system
+            if features.isInstalled("fan-controller") {
+                ExternalSatelliteButton(
+                    icon: "fan.fill",
+                    label: fanController.isFanlessMac ? "Temp" : "Fan",
+                    active: fanActive,
+                    accent: IsleTheme.shelfAccent,
+                    darkTextOnActive: false,
+                    liquidGlass: liquidGlass,
+                    help: "Fan Controller (Left / Right / Auto)"
+                ) {
+                    withAnimation(.spring(duration: 0.24, bounce: 0.12)) {
+                        hub.activeTab = .system
+                    }
                 }
             }
 
-            ExternalSatelliteButton(
-                icon: monitor.keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
-                label: "Awake",
-                active: monitor.keepAwakeActive,
-                accent: IsleTheme.systemAccent,
-                darkTextOnActive: true,
-                liquidGlass: liquidGlass,
-                help: "Keep Awake (prevent Mac sleep)"
-            ) { monitor.toggleKeepAwake() }
+            if features.isInstalled("keep-awake") {
+                ExternalSatelliteButton(
+                    icon: monitor.keepAwakeActive ? "cup.and.saucer.fill" : "cup.and.saucer",
+                    label: "Awake",
+                    active: monitor.keepAwakeActive,
+                    accent: IsleTheme.systemAccent,
+                    darkTextOnActive: true,
+                    liquidGlass: liquidGlass,
+                    help: "Keep Awake (prevent Mac sleep)"
+                ) { monitor.toggleKeepAwake() }
+            }
 
-            ExternalSatelliteButton(
-                icon: "lock.desktopcomputer",
-                label: "Lock",
-                active: false,
-                accent: IsleTheme.textPrimary,
-                darkTextOnActive: true,
-                liquidGlass: liquidGlass,
-                help: "Lock Screen immediately"
-            ) { shortcuts.lockScreen() }
+            if features.isInstalled("quick-shortcuts") {
+                ExternalSatelliteButton(
+                    icon: "lock.desktopcomputer",
+                    label: "Lock",
+                    active: false,
+                    accent: IsleTheme.textPrimary,
+                    darkTextOnActive: true,
+                    liquidGlass: liquidGlass,
+                    help: "Lock Screen immediately"
+                ) { shortcuts.lockScreen() }
 
-            ExternalSatelliteButton(
-                icon: "camera.viewfinder",
-                label: "Shot",
-                active: false,
-                accent: IsleTheme.clipboardAccent,
-                darkTextOnActive: true,
-                liquidGlass: liquidGlass,
-                help: "Interactive screenshot to clipboard"
-            ) { shortcuts.captureScreenshotToClipboard() }
+                ExternalSatelliteButton(
+                    icon: "camera.viewfinder",
+                    label: "Shot",
+                    active: false,
+                    accent: IsleTheme.clipboardAccent,
+                    darkTextOnActive: true,
+                    liquidGlass: liquidGlass,
+                    help: "Interactive screenshot to clipboard"
+                ) { shortcuts.captureScreenshotToClipboard() }
+            }
         }
         .frame(width: IsleHubState.satelliteWidth)
     }
@@ -728,20 +775,44 @@ private struct ExpandedIslandBodyView: View {
                 CleanModeBannerView(keyboardClean: keyboardClean)
             }
 
-            SegmentedTabBarView(
-                hub: hub,
-                fileShelf: hub.fileShelf,
-                clipboard: hub.clipboard,
-                tabNamespace: tabNamespace
-            )
+            if !hub.visibleTabs.isEmpty {
+                SegmentedTabBarView(
+                    hub: hub,
+                    features: hub.features,
+                    fileShelf: hub.fileShelf,
+                    clipboard: hub.clipboard,
+                    tabNamespace: tabNamespace
+                )
 
-            activeTabView
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                activeTabView
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                VStack(spacing: 8) {
+                    Text("No Dynamic Island tabs installed")
+                        .font(IsleFont.title)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
+                    Button {
+                        hub.openSettings(.catalog)
+                    } label: {
+                        Text("Open Features Store")
+                            .font(IsleFont.labelSemibold)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(IsleTheme.shelfAccent, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
-            HardwareSlidersDockView(
-                hardware: hub.hardware,
-                liquidGlass: hub.liquidGlassEnabled
-            )
+            if hub.features.isInstalled("hardware-control") {
+                HardwareSlidersDockView(
+                    hardware: hub.hardware,
+                    liquidGlass: hub.liquidGlassEnabled
+                )
+            }
         }
     }
 
@@ -832,6 +903,15 @@ private struct ExpandedHeaderView: View {
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 .padding(.trailing, 2)
+
+                headerButton(
+                    icon: "gearshape.fill",
+                    active: false,
+                    activeColor: IsleTheme.shelfAccent,
+                    help: "Open Isle Settings & Dynamic Feature Store (⌘,)"
+                ) {
+                    hub.openSettings(.catalog)
+                }
 
                 headerButton(
                     icon: hub.liquidGlassEnabled ? "drop.halffull" : "circle.fill",
@@ -945,13 +1025,14 @@ private struct CleanModeBannerView: View {
 
 private struct SegmentedTabBarView: View {
     @ObservedObject var hub: IsleHubState
+    @ObservedObject var features: FeatureManager
     @ObservedObject var fileShelf: FileShelfModule
     @ObservedObject var clipboard: ClipboardModule
     let tabNamespace: Namespace.ID
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(IslandTab.allCases) { tab in
+            ForEach(hub.visibleTabs) { tab in
                 let active = hub.activeTab == tab
                 let tabColor = IsleTheme.accent(for: tab)
                 let darkText = (tab == .system || tab == .clipboard)

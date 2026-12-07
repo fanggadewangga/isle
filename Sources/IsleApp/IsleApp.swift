@@ -11,13 +11,19 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
     private var hub: IsleHubState?
     private var panel: IslandPanel?
     private var hoverController: IslandHoverController?
+    private var settingsController: IsleSettingsWindowController?
     private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         let (_, placement) = currentDisplayPlacement()
         let hubState = IsleHubState(registry: registry, bus: bus, placement: placement)
+        let settings = IsleSettingsWindowController(hub: hubState)
+        hubState.onOpenSettings = { [weak settings] section in
+            settings?.open(initialSection: section)
+        }
         hub = hubState
+        settingsController = settings
         setupMenuBar()
         setupIslandPanel(hub: hubState)
 
@@ -47,6 +53,10 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
             accessibilityDescription: "Isle"
         )
         let menu = NSMenu()
+        menu.addItem(
+            NSMenuItem(title: "Isle Settings & Features…", action: #selector(openSettingsWindow), keyEquivalent: ",")
+        )
+        menu.addItem(.separator())
         menu.addItem(
             NSMenuItem(title: "Expand / Collapse Isle", action: #selector(toggleIsland), keyEquivalent: "i")
         )
@@ -105,6 +115,10 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
             height: hostSize.height
         )
         panel.setFrame(frame, display: true)
+    }
+
+    @objc private func openSettingsWindow() {
+        settingsController?.open(initialSection: .catalog)
     }
 
     @objc private func toggleIsland() {
