@@ -46,12 +46,49 @@ private final class IsleAppDelegate: NSObject, NSApplicationDelegate {
         return (metrics, NotchGeometry.placement(for: metrics))
     }
 
+    /// Draws a custom Retina vector template icon for the macOS menu bar:
+    /// a sleek Dynamic Island notch capsule with a sensor cutout, flanked by two orbital satellite dots
+    /// above a subtle island horizon arc. `isTemplate = true` ensures native Dark/Light menu bar adaptation.
+    private static func makeMenuBarIcon() -> NSImage {
+        let size = NSSize(width: 20, height: 18)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.setFill()
+            NSColor.black.setStroke()
+
+            // 1. Central Dynamic Island capsule (upper-middle) with hollow camera/sensor dot cutout
+            let capsuleRect = NSRect(x: 4.0, y: 8.6, width: 12.0, height: 5.4)
+            let capsulePath = NSBezierPath(roundedRect: capsuleRect, xRadius: 2.7, yRadius: 2.7)
+            let sensorDot = NSBezierPath(ovalIn: NSRect(x: 11.6, y: 10.35, width: 1.9, height: 1.9))
+            capsulePath.append(sensorDot)
+            capsulePath.windingRule = .evenOdd
+            capsulePath.fill()
+
+            // 2. Left & right floating orbital satellite dots (Isle's signature outside shortcuts)
+            NSBezierPath(ovalIn: NSRect(x: 0.9, y: 10.1, width: 2.3, height: 2.3)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 16.8, y: 10.1, width: 2.3, height: 2.3)).fill()
+
+            // 3. Subtle curved island horizon arc underneath
+            let arc = NSBezierPath()
+            arc.lineWidth = 1.6
+            arc.lineCapStyle = .round
+            arc.move(to: NSPoint(x: 3.4, y: 5.2))
+            arc.curve(
+                to: NSPoint(x: 16.6, y: 5.2),
+                controlPoint1: NSPoint(x: 7.4, y: 3.4),
+                controlPoint2: NSPoint(x: 12.6, y: 3.4)
+            )
+            arc.stroke()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Isle"
+        return image
+    }
+
     private func setupMenuBar() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(
-            systemSymbolName: "rectangle.topthird.inset.filled",
-            accessibilityDescription: "Isle"
-        )
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = Self.makeMenuBarIcon()
+        item.button?.imagePosition = .imageOnly
         let menu = NSMenu()
         menu.addItem(
             NSMenuItem(title: "Isle Settings & Features…", action: #selector(openSettingsWindow), keyEquivalent: ",")
