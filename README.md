@@ -93,7 +93,11 @@ stateDiagram-v2
 | **Environment Variables Manager** | ✅ Ready | Safely manage `~/.zshrc`, `~/.zshenv`, or project `.env` files with secret masking, managed blocks & `.isle.bak` | None |
 | **Port Manager & Kill Process** | ✅ Ready | Inspect active TCP listening ports (`lsof`) & processes, terminate/force-kill stuck servers in 1 click | None |
 | **Copy Text from Screen (OCR) & QR** | ✅ Ready | Extract text or QR codes from any screen region locally using Apple `Vision.framework` | Screen Recording (native) |
-| **Quit Apps, Scratchpad & Disks** | ✅ Ready | Review & quit running apps safely, local `0600` scratchpad notes, and mounted disk monitor with Eject | None |
+| **Timer, Stopwatch & Downloads** | ✅ Ready | Focus Pomodoro timers & live stopwatch in the Dynamic Island + recent `~/Downloads` tray | None |
+| **Sound Tools (Output Switcher & Mic Mute)** | ✅ Ready | 1-click CoreAudio speaker/AirPods switcher and global microphone mute with HUD feedback | None |
+| **Window Layout Snapping** | ✅ Ready | Snap active windows to Left/Right/Top/Bottom Half, Maximize, or Center 80% via Accessibility | Accessibility (just-in-time) |
+| **Camera Mirror & Network/USB Monitor** | ✅ Ready | Floating AVFoundation mirror (zero load on close), live RX/TX network throughput & USB devices | Camera (just-in-time) |
+| **Quit Apps, Scratchpad, Plain Text & Disks** | ✅ Ready | Review & quit running apps, `0600` scratchpad, strip clipboard formatting, and disk volume monitor | None |
 | **Dynamic Island Shell (Liquid Glass)** | ✅ Ready | Notch-safe split-wing `NotchShape`, hover-to-expand, outside floating shortcut satellites, lightweight Liquid Glass | None |
 | **Reactive Volume & Brightness HUD** | ✅ Ready | Real-time CoreAudio HAL volume/mute + `DisplayServices` brightness sliders synced with keyboard keys | None |
 | **Now Playing** | ✅ Ready | Apple Music / Spotify playback controls & compact pill track status | Automation (opt-in) |
