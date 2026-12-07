@@ -229,18 +229,18 @@ public final class IsleHubState: ObservableObject {
     }
 
     public var islandCoreSize: CGSize {
-        let notchH = max(placement.topClearHeight, 34)
+        let notchH = max(placement.topClearHeight, 32)
         switch bus.mode {
         case .collapsed:
             if placement.hasPhysicalNotch {
-                return CGSize(width: placement.centerClearWidth + 108, height: notchH)
+                return CGSize(width: placement.notchRect.width, height: placement.notchRect.height)
             }
-            return CGSize(width: 228, height: 34)
+            return CGSize(width: 140, height: 6)
         case .compact:
             if placement.hasPhysicalNotch {
-                return CGSize(width: placement.centerClearWidth + 228, height: notchH)
+                return CGSize(width: placement.centerClearWidth + 220, height: notchH)
             }
-            return CGSize(width: 316, height: 36)
+            return CGSize(width: 300, height: 34)
         case .hud:
             if placement.hasPhysicalNotch {
                 return CGSize(width: max(340, placement.centerClearWidth + 132), height: notchH + 44)
@@ -293,14 +293,20 @@ public struct IslandRootView: View {
     }
 
     private var topEarRadius: CGFloat {
-        bus.mode == .expanded ? 14 : 9
+        switch bus.mode {
+        case .expanded: return 12
+        case .hud: return 10
+        case .compact: return 8
+        case .collapsed: return 6
+        }
     }
 
     private var bottomCornerRadius: CGFloat {
         switch bus.mode {
-        case .expanded: return 26
+        case .expanded: return 24
         case .hud: return 18
-        default: return 15
+        case .compact: return 12
+        case .collapsed: return 10
         }
     }
 
@@ -361,6 +367,8 @@ public struct IslandRootView: View {
             }
         }()
 
+        let isCollapsed = (bus.mode == .collapsed)
+
         if isNotched {
             let shape = NotchShape(topCornerRadius: topEarRadius, bottomCornerRadius: bottomCornerRadius)
             ZStack(alignment: .top) {
@@ -368,6 +376,7 @@ public struct IslandRootView: View {
                     shape: shape,
                     liquidGlassEnabled: hub.liquidGlassEnabled,
                     isExpanded: isExpandedLike,
+                    isCollapsed: isCollapsed,
                     isDropTargeted: hub.isDropTargeted,
                     isNotched: true
                 )
@@ -378,6 +387,7 @@ public struct IslandRootView: View {
             }
             .frame(width: size.width, height: size.height, alignment: .top)
             .clipShape(shape)
+            .opacity(isCollapsed ? 0 : 1)
             .contentShape(Rectangle())
             .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { handleFileDrop($0) }
         } else {
@@ -387,6 +397,7 @@ public struct IslandRootView: View {
                     shape: shape,
                     liquidGlassEnabled: hub.liquidGlassEnabled,
                     isExpanded: isExpandedLike,
+                    isCollapsed: isCollapsed,
                     isDropTargeted: hub.isDropTargeted,
                     isNotched: false
                 )
@@ -397,6 +408,7 @@ public struct IslandRootView: View {
             }
             .frame(width: size.width, height: size.height, alignment: .top)
             .clipShape(shape)
+            .opacity(isCollapsed ? 0 : 1)
             .contentShape(Rectangle())
             .onDrop(of: [UTType.fileURL], isTargeted: $hub.isDropTargeted) { handleFileDrop($0) }
         }
@@ -406,14 +418,9 @@ public struct IslandRootView: View {
     private var modeContent: some View {
         switch bus.mode {
         case .collapsed:
-            CollapsedPillView(
-                hub: hub,
-                bus: bus,
-                monitor: hub.monitor,
-                nowPlaying: hub.nowPlaying,
-                keyboardClean: hub.keyboardClean
-            )
-            .transition(.opacity)
+            // Completely hidden behind the hardware notch when no media/HUD is active.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .compact(label):
             CompactPillView(
                 hub: hub,
@@ -627,62 +634,7 @@ private struct ExternalSatelliteButton: View {
     }
 }
 
-// MARK: - Isolated Collapsed / Compact / HUD Views
-
-private struct CollapsedPillView: View {
-    let hub: IsleHubState
-    let bus: IslandEventBus
-    @ObservedObject var monitor: SystemMonitorModule
-    @ObservedObject var nowPlaying: NowPlayingModule
-    @ObservedObject var keyboardClean: KeyboardCleanModule
-
-    var body: some View {
-        let barHeight = max(hub.placement.topClearHeight, 34)
-        let dotColor = keyboardClean.isLocked
-            ? IsleTheme.mediaAccent
-            : (monitor.keepAwakeActive ? IsleTheme.systemAccent : (nowPlaying.isPlaying ? IsleTheme.mediaAccent : IsleTheme.shelfAccent))
-
-        HStack(spacing: 0) {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 6, height: 6)
-                if !hub.placement.hasPhysicalNotch {
-                    Text("Isle")
-                        .font(IsleFont.labelSemibold)
-                        .foregroundStyle(IsleTheme.textPrimary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                } else {
-                    Image(systemName: keyboardClean.isLocked ? "keyboard.badge.ellipsis" : (nowPlaying.isPlaying ? "music.note" : "sparkles"))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(IsleTheme.textSecondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if hub.placement.hasPhysicalNotch {
-                Spacer().frame(width: hub.placement.centerClearWidth)
-            }
-
-            HStack(spacing: 3) {
-                if monitor.isCharging {
-                    Image(systemName: "bolt.fill")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(IsleTheme.clipboardAccent)
-                }
-                Text("\(monitor.batteryPercent)%")
-                    .font(IsleFont.valueMono)
-                    .foregroundStyle(IsleTheme.textPrimary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        }
-        .frame(height: barHeight)
-        .onTapGesture { bus.setExpanded(true) }
-    }
-}
+// MARK: - Isolated Compact & HUD Views
 
 private struct CompactPillView: View {
     let hub: IsleHubState

@@ -38,6 +38,7 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
     public let shape: S
     public let liquidGlassEnabled: Bool
     public let isExpanded: Bool
+    public let isCollapsed: Bool
     public let isDropTargeted: Bool
     public let isNotched: Bool
 
@@ -45,33 +46,37 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
         shape: S,
         liquidGlassEnabled: Bool,
         isExpanded: Bool,
+        isCollapsed: Bool = false,
         isDropTargeted: Bool,
         isNotched: Bool
     ) {
         self.shape = shape
         self.liquidGlassEnabled = liquidGlassEnabled
         self.isExpanded = isExpanded
+        self.isCollapsed = isCollapsed
         self.isDropTargeted = isDropTargeted
         self.isNotched = isNotched
     }
 
     public var body: some View {
-        let showGlass = liquidGlassEnabled && (isExpanded || !isNotched)
-        let solidOpacity: Double = showGlass ? 0.72 : (isNotched && !isExpanded ? 1.0 : 0.98)
+        let showGlass = liquidGlassEnabled && isExpanded && !isCollapsed
+        let solidOpacity: Double = showGlass ? 0.72 : 1.0
 
         ZStack {
             // Persistent single WindowServer blur pass (toggled via alpha/state, never torn down)
             VisualEffectBackdrop(isActive: showGlass)
                 .clipShape(shape)
 
-            // Solid OLED tint layer — crossfades smoothly between translucent glass and pure solid
+            // Solid OLED tint layer — blends seamlessly into black hardware notch when compact/collapsed
             shape.fill(
                 (isNotched && !isExpanded ? Color.black : IsleTheme.islandBase)
                     .opacity(solidOpacity)
             )
 
-            // Crisp top specular refraction edge when Liquid Glass is ON
-            if showGlass {
+            // No visible border in collapsed or compact notch mode so it merges cleanly with the physical bezel
+            if isDropTargeted {
+                shape.strokeBorder(IsleTheme.shelfAccent, lineWidth: 1.8)
+            } else if showGlass {
                 shape
                     .strokeBorder(
                         LinearGradient(
@@ -85,16 +90,8 @@ public struct LiquidGlassBackground<S: InsettableShape>: View {
                         ),
                         lineWidth: 1.0
                     )
-            } else {
-                shape
-                    .strokeBorder(
-                        isDropTargeted ? IsleTheme.shelfAccent : IsleTheme.borderSubtle,
-                        lineWidth: isDropTargeted ? 1.8 : 1.0
-                    )
-            }
-
-            if isDropTargeted && showGlass {
-                shape.strokeBorder(IsleTheme.shelfAccent, lineWidth: 1.8)
+            } else if isExpanded {
+                shape.strokeBorder(IsleTheme.borderSubtle, lineWidth: 1.0)
             }
         }
     }
