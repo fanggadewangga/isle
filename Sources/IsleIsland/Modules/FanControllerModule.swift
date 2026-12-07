@@ -382,7 +382,7 @@ public final class FanControllerModule: ObservableObject, IsleModule {
 
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                try? await Task.sleep(nanoseconds: 3_500_000_000)
                 self?.refreshSensors()
             }
         }
@@ -402,15 +402,22 @@ public final class FanControllerModule: ObservableObject, IsleModule {
 
     public func refreshSensors() {
         let count = Int((smc.readNumber("FNum") ?? 0).rounded())
-        cpuTempCelsius = smc.readCPUTemperature()
+        let newTemp = smc.readCPUTemperature()
+        if let t = newTemp {
+            if cpuTempCelsius == nil || abs((cpuTempCelsius ?? 0) - t) >= 0.5 {
+                cpuTempCelsius = t
+            }
+        } else if cpuTempCelsius != nil {
+            cpuTempCelsius = nil
+        }
 
         if count <= 0 {
-            isFanlessMac = true
-            fans = []
+            if !isFanlessMac { isFanlessMac = true }
+            if !fans.isEmpty { fans = [] }
             return
         }
 
-        isFanlessMac = false
+        if isFanlessMac { isFanlessMac = false }
         var updated: [FanChannelState] = []
         for idx in 0..<min(count, 4) {
             let actual = smc.readNumber("F\(idx)Ac") ?? 0
@@ -443,7 +450,14 @@ public final class FanControllerModule: ObservableObject, IsleModule {
                 )
             )
         }
-        fans = updated
+        let changed = updated.count != fans.count || zip(updated, fans).contains { lhs, rhs in
+            lhs.mode != rhs.mode
+                || abs(lhs.actualRPM - rhs.actualRPM) >= 25
+                || abs(lhs.targetRPM - rhs.targetRPM) >= 25
+        }
+        if changed {
+            fans = updated
+        }
 
         // Thermal fail-safe: revert manual fans to Auto if SoC/CPU hits >= 88°C
         if FanSafetyPolicy.shouldAutoRevertToAuto(temperatureCelsius: cpuTempCelsius, fans: fans) {

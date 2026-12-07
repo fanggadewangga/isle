@@ -133,10 +133,10 @@ public final class HardwareControlModule: ObservableObject, IsleModule {
         syncVolumeFromHardware(showHUD: false)
         syncBrightnessFromHardware(showHUD: false)
 
-        // Lightweight brightness observer (350ms) so keyboard F1/F2 changes stay 100% in sync without Accessibility
+        // Lightweight brightness observer (500ms) so keyboard F1/F2 changes stay synced with minimal wakeups
         brightnessPollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 350_000_000)
+                try? await Task.sleep(nanoseconds: 500_000_000)
                 self?.syncBrightnessFromHardware(showHUD: true)
             }
         }
@@ -185,10 +185,10 @@ public final class HardwareControlModule: ObservableObject, IsleModule {
 
     private func syncBrightnessFromHardware(showHUD: Bool) {
         guard let current = brightnessBridge.getBrightness() else {
-            brightnessSupported = false
+            if brightnessSupported { brightnessSupported = false }
             return
         }
-        brightnessSupported = true
+        if !brightnessSupported { brightnessSupported = true }
         let changed = lastObservedBrightness >= 0 && abs(current - lastObservedBrightness) >= 0.015
         lastObservedBrightness = current
         if abs(brightness - current) >= 0.005 {

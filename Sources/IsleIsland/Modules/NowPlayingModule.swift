@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IsleCore
 
@@ -56,6 +57,21 @@ public final class NowPlayingModule: ObservableObject, IsleModule {
     }
 
     private func refreshMediaState() async {
+        // Fast zero-subprocess check: skip spawning osascript if neither Spotify nor Music is running.
+        let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let hasSpotify = runningIDs.contains("com.spotify.client")
+        let hasMusic = runningIDs.contains("com.apple.Music")
+        guard hasSpotify || hasMusic else {
+            if isPlaying { isPlaying = false }
+            if !trackTitle.isEmpty {
+                trackTitle = ""
+                artist = ""
+                sourceApp = ""
+                bus?.setCompactActivity(nil)
+            }
+            return
+        }
+
         let script = """
         if application "Spotify" is running then
             tell application "Spotify"
@@ -76,13 +92,14 @@ public final class NowPlayingModule: ObservableObject, IsleModule {
         let result = await runAppleScriptCapture(script)
         let parts = result.components(separatedBy: "|||")
         if parts.count == 4, !parts[1].isEmpty {
-            sourceApp = parts[0]
-            trackTitle = parts[1]
-            artist = parts[2]
-            isPlaying = parts[3].trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+            if sourceApp != parts[0] { sourceApp = parts[0] }
+            if trackTitle != parts[1] { trackTitle = parts[1] }
+            if artist != parts[2] { artist = parts[2] }
+            let playingNow = parts[3].trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+            if isPlaying != playingNow { isPlaying = playingNow }
             bus?.setCompactActivity("\(trackTitle)")
         } else {
-            isPlaying = false
+            if isPlaying { isPlaying = false }
             if trackTitle.isEmpty {
                 bus?.setCompactActivity(nil)
             }

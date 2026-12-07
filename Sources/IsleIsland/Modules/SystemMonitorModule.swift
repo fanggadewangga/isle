@@ -83,23 +83,28 @@ public final class SystemMonitorModule: ObservableObject, IsleModule {
     }
 
     private func refreshStats() {
-        // Battery via IOKit
+        // Battery via IOKit (diff-guarded to avoid redundant SwiftUI invalidations)
         if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
            let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef],
            let first = list.first,
            let desc = IOPSGetPowerSourceDescription(info, first)?.takeUnretainedValue() as? [String: Any]
         {
-            if let cap = desc[kIOPSCurrentCapacityKey] as? Int {
+            if let cap = desc[kIOPSCurrentCapacityKey] as? Int, cap != batteryPercent {
                 batteryPercent = cap
             }
             if let state = desc[kIOPSPowerSourceStateKey] as? String {
-                isCharging = (state == kIOPSACPowerValue)
+                let charging = (state == kIOPSACPowerValue)
+                if charging != isCharging {
+                    isCharging = charging
+                }
             }
         }
 
         // Total RAM & active/wired memory via Mach vm_statistics64
-        let totalBytes = Double(ProcessInfo.processInfo.physicalMemory)
-        memoryTotalGB = totalBytes / 1_073_741_824.0
+        let totalGB = Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0
+        if abs(totalGB - memoryTotalGB) > 0.01 {
+            memoryTotalGB = totalGB
+        }
 
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
@@ -112,12 +117,15 @@ public final class SystemMonitorModule: ObservableObject, IsleModule {
         if kr == KERN_SUCCESS {
             let pageSize = Double(sysconf(_SC_PAGESIZE))
             let usedPages = Double(stats.active_count + stats.wire_count + stats.compressor_page_count)
-            memoryUsedGB = (usedPages * pageSize) / 1_073_741_824.0
+            let usedGB = (usedPages * pageSize) / 1_073_741_824.0
+            if abs(usedGB - memoryUsedGB) >= 0.05 {
+                memoryUsedGB = usedGB
+            }
         }
 
         // 1-minute CPU load average
         var loads = [Double](repeating: 0, count: 3)
-        if getloadavg(&loads, 3) > 0 {
+        if getloadavg(&loads, 3) > 0, abs(loads[0] - loadAverage1m) >= 0.05 {
             loadAverage1m = loads[0]
         }
     }
