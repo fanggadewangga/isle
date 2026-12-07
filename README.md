@@ -88,12 +88,16 @@ stateDiagram-v2
 
 | Module | Status | Description | Permissions Required |
 | --- | --- | --- | --- |
-| **Dynamic Island Shell** | ✅ Ready | Notch geometry + non-notched floating pill, non-activating `NSPanel`, 120Hz spring | None |
-| **Now Playing + Volume HUD** | ✅ Ready | Apple Music / Spotify playback controls & integrated volume slider HUD | Automation (opt-in) |
+| **Dynamic Island Shell (Liquid Glass)** | ✅ Ready | Notch-safe split-wing `NotchShape`, hover-to-expand, Vorssaint orbital rails, native macOS Liquid Glass | None |
+| **Reactive Volume & Brightness HUD** | ✅ Ready | Real-time CoreAudio HAL volume/mute + `DisplayServices` brightness sliders synced with keyboard keys | None |
+| **Now Playing** | ✅ Ready | Apple Music / Spotify playback controls & compact pill track status | Automation (opt-in) |
+| **Quick Control Shortcuts** | ✅ Ready | 1-click Do Not Disturb (Focus), Dark/Light Mode, Lock Screen, Screenshot to Clipboard, Color Picker | Optional (Shortcuts/Automation) |
+| **Fan Controller (Left / Right / Auto)** | ✅ Ready | Direct IOKit `AppleSMC` telemetry + independent Left & Right manual RPM / Auto + 88°C thermal fail-safe | Admin prompt for manual write |
+| **Keyboard Clean Mode** | ✅ Ready | `CGEventTap` keyboard lock to safely wipe laptop, with Unlock button, 5× `Esc` fail-safe, and auto-unlock timer | Accessibility (just-in-time) |
 | **File Shelf & AirDrop** | ✅ Ready | Drag-and-drop file staging tray onto the notch + 1-click AirDrop | None |
 | **Clipboard + CleanURL** | ✅ Ready | Local SQLite FTS5 history, search, concealed-type filter, strip `utm_*`/`fbclid` | None (click to copy) |
 | **Safe App & Cache Cleaner** | ✅ Ready | Scans user app leftovers & safe caches (Rust allowlist + Trash-only) | None (user dir only) |
-| **System Monitor, KeepAwake & Color Picker** | ✅ Ready | Live CPU load, Mach RAM usage, IOKit battery, `IOPMAssertion` Keep Awake, `NSColorSampler` | None |
+| **System Monitor & KeepAwake** | ✅ Ready | Live CPU load & SoC temp, Mach RAM usage, IOKit battery, `IOPMAssertion` Keep Awake | None |
 
 ---
 
