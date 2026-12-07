@@ -1031,8 +1031,9 @@ private struct IsleProgressBar: View {
     }
 }
 
-/// Pure-SwiftUI Control Center pill slider — eliminates AppKit `NSSlider` layout stalls during collapse
-/// and supports instant 1-tap trackpad jumps + smooth dragging.
+/// Pure-SwiftUI Control Center pill slider with a crisp circular drag thumb —
+/// eliminates AppKit `NSSlider` layout stalls during collapse and supports
+/// instant 1-tap trackpad jumps + smooth dragging.
 private struct IsleSlimSlider: View {
     let value: Double
     let range: ClosedRange<Double>
@@ -1041,6 +1042,10 @@ private struct IsleSlimSlider: View {
     let onChange: (Double) -> Void
 
     @State private var trackWidth: CGFloat = 100
+    @State private var isDragging: Bool = false
+
+    private let thumbSize: CGFloat = 13
+    private let trackHeight: CGFloat = 6
 
     private var normalized: Double {
         let span = max(0.0001, range.upperBound - range.lowerBound)
@@ -1048,15 +1053,32 @@ private struct IsleSlimSlider: View {
     }
 
     var body: some View {
+        let usableWidth = max(1, trackWidth - thumbSize)
+        let thumbOffset = CGFloat(normalized) * usableWidth
+        let fillWidth = max(trackHeight, thumbOffset + thumbSize * 0.5)
+
         ZStack(alignment: .leading) {
             Capsule()
                 .fill(IsleTheme.controlSurface)
+                .frame(height: trackHeight)
+
             Capsule()
                 .fill(disabled ? IsleTheme.textTertiary : tint)
-                .scaleEffect(x: max(0.04, CGFloat(normalized)), y: 1.0, anchor: .leading)
+                .frame(width: min(trackWidth, fillWidth), height: trackHeight)
+
+            Circle()
+                .fill(disabled ? IsleTheme.textSecondary : Color.white)
+                .overlay(
+                    Circle()
+                        .stroke(Color.black.opacity(0.24), lineWidth: 0.75)
+                )
+                .shadow(color: Color.black.opacity(0.45), radius: 2, x: 0, y: 1)
+                .frame(width: thumbSize, height: thumbSize)
+                .scaleEffect(isDragging ? 1.15 : 1.0)
+                .offset(x: thumbOffset)
+                .animation(.spring(duration: 0.16, bounce: 0.2), value: isDragging)
         }
-        .frame(height: 8)
-        .clipShape(Capsule())
+        .frame(height: thumbSize + 2)
         .background(
             GeometryReader { geo in
                 Color.clear
@@ -1066,15 +1088,19 @@ private struct IsleSlimSlider: View {
                     }
             }
         )
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { gesture in
-                    guard !disabled, trackWidth > 1 else { return }
-                    let frac = min(max(Double(gesture.location.x / trackWidth), 0.0), 1.0)
+                    guard !disabled, trackWidth > thumbSize else { return }
+                    if !isDragging { isDragging = true }
+                    let frac = min(max(Double((gesture.location.x - thumbSize * 0.5) / usableWidth), 0.0), 1.0)
                     let mapped = range.lowerBound + frac * (range.upperBound - range.lowerBound)
                     onChange(mapped)
+                }
+                .onEnded { _ in
+                    isDragging = false
                 }
         )
         .opacity(disabled ? 0.5 : 1.0)
