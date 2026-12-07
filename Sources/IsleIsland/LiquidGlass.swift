@@ -1,104 +1,106 @@
 import AppKit
 import SwiftUI
 
-/// Real-time AppKit backdrop blur used as the macOS 14–15 fallback for Liquid Glass.
+/// Single persistent AppKit WindowServer backdrop view (hardware-accelerated, zero Metal pipeline rebuilds).
 public struct VisualEffectBackdrop: NSViewRepresentable {
-    public let material: NSVisualEffectView.Material
-    public let blendingMode: NSVisualEffectView.BlendingMode
+    public let isActive: Bool
 
-    public init(
-        material: NSVisualEffectView.Material = .hudWindow,
-        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
-    ) {
-        self.material = material
-        self.blendingMode = blendingMode
+    public init(isActive: Bool) {
+        self.isActive = isActive
     }
 
     public func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
+        view.material = .hudWindow
+        view.blendingMode = .behindWindow
+        view.state = isActive ? .active : .inactive
         view.isEmphasized = true
         view.appearance = NSAppearance(named: .darkAqua)
         return view
     }
 
     public func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = .active
+        let desiredState: NSVisualEffectView.State = isActive ? .active : .inactive
+        if nsView.state != desiredState {
+            nsView.state = desiredState
+        }
+        let desiredAlpha: CGFloat = isActive ? 1.0 : 0.0
+        if nsView.alphaValue != desiredAlpha {
+            nsView.alphaValue = desiredAlpha
+        }
     }
 }
 
-/// Renders either crisp solid OLED Dark (`#0A0B0E`) or rich tinted Liquid Glass
-/// (native `.glassEffect` on macOS 26+ with high-opacity solid tint so colors stay vivid and legible).
+/// Ultra-lightweight Liquid Glass / Solid OLED surface.
+/// Never destroys or recreates backing layers on toggle — only smoothly adjusts opacity & specular rim,
+/// keeping 120Hz spring morphing completely lag-free.
 public struct LiquidGlassBackground<S: InsettableShape>: View {
     public let shape: S
     public let liquidGlassEnabled: Bool
     public let isExpanded: Bool
     public let isDropTargeted: Bool
     public let isNotched: Bool
-    public let accentColor: Color
 
     public init(
         shape: S,
         liquidGlassEnabled: Bool,
         isExpanded: Bool,
         isDropTargeted: Bool,
-        isNotched: Bool,
-        accentColor: Color = IsleTheme.shelfAccent
+        isNotched: Bool
     ) {
         self.shape = shape
         self.liquidGlassEnabled = liquidGlassEnabled
         self.isExpanded = isExpanded
         self.isDropTargeted = isDropTargeted
         self.isNotched = isNotched
-        self.accentColor = accentColor
     }
 
     public var body: some View {
-        let useGlass = liquidGlassEnabled && (isExpanded || !isNotched)
+        let showGlass = liquidGlassEnabled && (isExpanded || !isNotched)
+        let solidOpacity: Double = showGlass ? 0.72 : (isNotched && !isExpanded ? 1.0 : 0.98)
 
         ZStack {
-            if useGlass {
-                glassLayer
+            // Persistent single WindowServer blur pass (toggled via alpha/state, never torn down)
+            VisualEffectBackdrop(isActive: showGlass)
+                .clipShape(shape)
+
+            // Solid OLED tint layer — crossfades smoothly between translucent glass and pure solid
+            shape.fill(
+                (isNotched && !isExpanded ? Color.black : IsleTheme.islandBase)
+                    .opacity(solidOpacity)
+            )
+
+            // Crisp top specular refraction edge when Liquid Glass is ON
+            if showGlass {
+                shape
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.28),
+                                Color.white.opacity(0.06),
+                                Color.white.opacity(0.14),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.0
+                    )
             } else {
-                shape.fill(isNotched && !isExpanded ? Color.black : IsleTheme.islandBase)
+                shape
+                    .strokeBorder(
+                        isDropTargeted ? IsleTheme.shelfAccent : IsleTheme.borderSubtle,
+                        lineWidth: isDropTargeted ? 1.8 : 1.0
+                    )
             }
 
-            shape
-                .strokeBorder(
-                    isDropTargeted
-                        ? IsleTheme.shelfAccent
-                        : (useGlass ? Color.white.opacity(0.18) : IsleTheme.borderSubtle),
-                    lineWidth: isDropTargeted ? 1.8 : 1.0
-                )
-        }
-        .shadow(
-            color: .black.opacity(isExpanded ? 0.55 : 0.25),
-            radius: isExpanded ? 24 : 8,
-            y: isExpanded ? 10 : 3
-        )
-    }
-
-    @ViewBuilder
-    private var glassLayer: some View {
-        if #available(macOS 26.0, *) {
-            shape
-                .fill(IsleTheme.islandBase.opacity(0.84))
-                .glassEffect(.regular.tint(IsleTheme.islandBase.opacity(0.70)), in: shape)
-        } else {
-            ZStack {
-                VisualEffectBackdrop(material: .hudWindow, blendingMode: .behindWindow)
-                IsleTheme.islandBase.opacity(0.86)
+            if isDropTargeted && showGlass {
+                shape.strokeBorder(IsleTheme.shelfAccent, lineWidth: 1.8)
             }
-            .clipShape(shape)
         }
     }
 }
 
-/// Solid elevated card surface (eliminates muddy semi-transparent overlays).
+/// Solid elevated card surface (zero offscreen blur overhead).
 public struct IsleCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     let liquidGlassEnabled: Bool
@@ -108,17 +110,21 @@ public struct IsleCardModifier: ViewModifier {
         content
             .background(
                 liquidGlassEnabled
-                    ? IsleTheme.cardSurface.opacity(0.92)
+                    ? IsleTheme.cardSurface.opacity(0.84)
                     : IsleTheme.cardSurface,
                 in: shape
             )
             .overlay(
-                shape.stroke(IsleTheme.borderSubtle, lineWidth: 1.0)
+                shape.stroke(
+                    liquidGlassEnabled ? Color.white.opacity(0.12) : IsleTheme.borderSubtle,
+                    lineWidth: 1.0
+                )
             )
     }
 }
 
-/// Independent floating surface for shortcut satellites placed OUTSIDE the Dynamic Island container.
+/// Lightweight floating surface for shortcut satellites placed OUTSIDE the Dynamic Island container.
+/// Deliberately avoids per-button live backdrop glass passes (saves 8 GPU passes per frame).
 public struct SatelliteSurfaceModifier: ViewModifier {
     let cornerRadius: CGFloat
     let active: Bool
@@ -127,29 +133,21 @@ public struct SatelliteSurfaceModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        Group {
-            if active {
-                content
-                    .background(accent, in: shape)
-                    .overlay(shape.stroke(Color.white.opacity(0.28), lineWidth: 0.9))
-            } else if liquidGlassEnabled {
-                if #available(macOS 26.0, *) {
-                    content
-                        .background(IsleTheme.satelliteSurface.opacity(0.88), in: shape)
-                        .glassEffect(.regular.tint(IsleTheme.satelliteSurface.opacity(0.75)), in: shape)
-                        .overlay(shape.stroke(IsleTheme.borderStrong.opacity(0.75), lineWidth: 0.9))
-                } else {
-                    content
-                        .background(IsleTheme.satelliteSurface.opacity(0.94), in: shape)
-                        .overlay(shape.stroke(IsleTheme.borderStrong.opacity(0.75), lineWidth: 0.9))
-                }
-            } else {
-                content
-                    .background(IsleTheme.satelliteSurface, in: shape)
-                    .overlay(shape.stroke(IsleTheme.borderSubtle, lineWidth: 1.0))
-            }
-        }
-        .shadow(color: .black.opacity(0.42), radius: 10, y: 4)
+        content
+            .background(
+                active
+                    ? accent
+                    : (liquidGlassEnabled ? IsleTheme.satelliteSurface.opacity(0.88) : IsleTheme.satelliteSurface),
+                in: shape
+            )
+            .overlay(
+                shape.stroke(
+                    active
+                        ? Color.white.opacity(0.28)
+                        : (liquidGlassEnabled ? Color.white.opacity(0.18) : IsleTheme.borderSubtle),
+                    lineWidth: 0.9
+                )
+            )
     }
 }
 

@@ -3,7 +3,7 @@ import Foundation
 import IsleCore
 
 /// Drives hover-to-expand, auto-collapse, and transparent click-passthrough for `IslandPanel`.
-/// Uses global + local `mouseMoved` / `leftMouseDragged` monitors (no Accessibility permission required).
+/// Throttled to ~30Hz with diff-guarded `ignoresMouseEvents` to keep idle CPU near 0%.
 @MainActor
 public final class IslandHoverController {
     private weak var panel: IslandPanel?
@@ -12,6 +12,8 @@ public final class IslandHoverController {
     private var localMonitor: Any?
     private var expandTask: Task<Void, Never>?
     private var collapseTask: Task<Void, Never>?
+    private var lastProcessedTime: CFAbsoluteTime = 0
+    private static let throttleInterval: CFTimeInterval = 0.032 // ~30Hz
 
     public init(panel: IslandPanel, hub: IsleHubState) {
         self.panel = panel
@@ -24,8 +26,9 @@ public final class IslandHoverController {
             matching: [.mouseMoved, .leftMouseDragged]
         ) { [weak self] event in
             let isDragging = event.type == .leftMouseDragged
-            Task { @MainActor [weak self] in
-                self?.handlePointer(at: NSEvent.mouseLocation, isDragging: isDragging)
+            let point = NSEvent.mouseLocation
+            DispatchQueue.main.async { [weak self] in
+                self?.handlePointerThrottled(at: point, isDragging: isDragging)
             }
         }
 
@@ -33,16 +36,12 @@ public final class IslandHoverController {
             matching: [.mouseMoved, .leftMouseDragged, .keyDown]
         ) { [weak self] event in
             if event.type == .keyDown, event.keyCode == 53 { // Escape
-                Task { @MainActor [weak self] in
-                    self?.hub.isPinned = false
-                    self?.hub.bus.setExpanded(false)
-                }
+                self?.hub.isPinned = false
+                self?.hub.bus.setExpanded(false)
                 return event
             }
             let isDragging = event.type == .leftMouseDragged
-            Task { @MainActor [weak self] in
-                self?.handlePointer(at: NSEvent.mouseLocation, isDragging: isDragging)
-            }
+            self?.handlePointerThrottled(at: NSEvent.mouseLocation, isDragging: isDragging)
             return event
         }
     }
@@ -62,6 +61,15 @@ public final class IslandHoverController {
         }
     }
 
+    private func handlePointerThrottled(at point: CGPoint, isDragging: Bool) {
+        let now = CFAbsoluteTimeGetCurrent()
+        if !isDragging, (now - lastProcessedTime) < Self.throttleInterval {
+            return
+        }
+        lastProcessedTime = now
+        handlePointer(at: point, isDragging: isDragging)
+    }
+
     private func handlePointer(at point: CGPoint, isDragging: Bool) {
         guard let panel else { return }
         let placement = hub.placement
@@ -71,11 +79,14 @@ public final class IslandHoverController {
             visibleSize: hub.currentPanelSize
         )
 
-        // Ensure clicks in transparent areas around the pill always pass through to apps underneath.
+        // Diff-guard: only call into WindowServer when ignoresMouseEvents actually flips.
         let hitRect = hub.bus.mode == .expanded
             ? currentVisibleRect.insetBy(dx: -6, dy: -6)
             : triggerRect
-        panel.ignoresMouseEvents = !hitRect.contains(point)
+        let shouldIgnore = !hitRect.contains(point)
+        if panel.ignoresMouseEvents != shouldIgnore {
+            panel.ignoresMouseEvents = shouldIgnore
+        }
 
         if hub.bus.mode == .expanded {
             let keepOpenRect = currentVisibleRect.insetBy(dx: -18, dy: -18)
