@@ -8,28 +8,526 @@ public struct InstalledAppEntry: Identifiable, Hashable, Sendable {
     public let appURL: URL
 }
 
+public enum CleanerMode: String, CaseIterable, Identifiable, Sendable {
+    case nonCriticalCaches = "Dev & Caches"
+    case appLeftovers = "App Leftovers"
+
+    public var id: String { rawValue }
+}
+
+public struct NonCriticalCacheItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let category: String
+    public let detail: String
+    public let resolvedPaths: [String]
+    public let trashContentsOnly: Bool
+    public let defaultSelected: Bool
+    public let byteSize: UInt64
+    public var isSelected: Bool
+
+    public init(
+        id: String,
+        name: String,
+        category: String,
+        detail: String,
+        resolvedPaths: [String],
+        trashContentsOnly: Bool,
+        defaultSelected: Bool,
+        byteSize: UInt64,
+        isSelected: Bool
+    ) {
+        self.id = id
+        self.name = name
+        self.category = category
+        self.detail = detail
+        self.resolvedPaths = resolvedPaths
+        self.trashContentsOnly = trashContentsOnly
+        self.defaultSelected = defaultSelected
+        self.byteSize = byteSize
+        self.isSelected = isSelected
+    }
+}
+
+/// Curated, strictly non-critical & rebuildable developer / macOS user cache targets.
+/// Every target resides inside user-writable locations (`~`) and is cleaned exclusively via Trash (`O(1)` APFS rename).
+public enum NonCriticalCacheCatalog {
+    private struct Rule {
+        let id: String
+        let name: String
+        let category: String
+        let detail: String
+        let relativePaths: [String]
+        let dynamicMatchers: [(parentRelative: String, prefix: String?, suffix: String?)]
+        let trashContentsOnly: Bool
+        let defaultSelected: Bool
+    }
+
+    private static let rules: [Rule] = [
+        Rule(
+            id: "uv-cache",
+            name: "uv Python Wheel Cache",
+            category: "Python",
+            detail: "Re-downloads Python packages on next uv run (~/.cache/uv)",
+            relativePaths: [".cache/uv"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "gradle-caches",
+            name: "Gradle Build & Transform Cache",
+            category: "Gradle",
+            detail: "Transforms, temp files & stopped daemon logs (~/.gradle/caches)",
+            relativePaths: [".gradle/caches", ".gradle/.tmp", ".gradle/daemon"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "gradle-wrappers",
+            name: "Gradle Wrapper Distributions",
+            category: "Gradle",
+            detail: "Old Gradle ZIP distributions; projects re-fetch needed version",
+            relativePaths: [".gradle/wrapper/dists"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: false
+        ),
+        Rule(
+            id: "android-studio-cache",
+            name: "Android Studio Index & DerivedData",
+            category: "Android",
+            detail: "IDE caches & indexes (rebuilt when project opens)",
+            relativePaths: [],
+            dynamicMatchers: [("Library/Caches/Google", "AndroidStudio", nil)],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "pub-hosted",
+            name: "Flutter / Dart Pub Cache",
+            category: "Flutter",
+            detail: "Cached pub packages; run flutter pub get in active projects",
+            relativePaths: [".pub-cache/hosted", ".pub-cache/_temp"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: false
+        ),
+        Rule(
+            id: "dart-server",
+            name: "Dart Analysis Server Cache",
+            category: "Dart",
+            detail: "IDE analyzer cache (~/.dartServer), rebuilt automatically",
+            relativePaths: [".dartServer"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "npm-yarn",
+            name: "npm & Yarn Package Caches",
+            category: "Node",
+            detail: "Tarball & download caches (~/.npm, ~/Library/Caches/Yarn)",
+            relativePaths: [".npm", "Library/Caches/Yarn", "Library/Caches/node-gyp"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "cocoapods-cache",
+            name: "CocoaPods Download Cache",
+            category: "iOS",
+            detail: "Pod archive cache (~/Library/Caches/CocoaPods)",
+            relativePaths: ["Library/Caches/CocoaPods"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "cocoapods-repos",
+            name: "CocoaPods Legacy Spec Repos",
+            category: "iOS",
+            detail: "Local git spec mirrors (~/.cocoapods/repos); modern Pods uses CDN",
+            relativePaths: [".cocoapods/repos"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: false
+        ),
+        Rule(
+            id: "go-cache",
+            name: "Go Build & Tool Caches",
+            category: "Go",
+            detail: "Compiled object cache (go-build & goimports)",
+            relativePaths: ["Library/Caches/go-build", "Library/Caches/goimports"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "xcode-derived",
+            name: "Xcode DerivedData & SwiftPM",
+            category: "Xcode",
+            detail: "Build intermediates & SwiftPM cache (rebuilds on next build)",
+            relativePaths: ["Library/Developer/Xcode/DerivedData", "Library/Caches/org.swift.swiftpm"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "ios-device-support",
+            name: "iOS DeviceSupport Symbols",
+            category: "Xcode",
+            detail: "Debug symbols extracted from connected iPhones (re-extracts on plug-in)",
+            relativePaths: ["Library/Developer/Xcode/iOS DeviceSupport"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: false
+        ),
+        Rule(
+            id: "sim-user-caches",
+            name: "Simulator & Xcode User Caches",
+            category: "Xcode",
+            detail: "User-level CoreSimulator & Xcode caches",
+            relativePaths: ["Library/Developer/CoreSimulator/Caches", "Library/Caches/com.apple.dt.Xcode"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "browser-test",
+            name: "Playwright & Puppeteer Caches",
+            category: "Web Test",
+            detail: "Headless browser binaries (~/.cache/puppeteer, ms-playwright)",
+            relativePaths: [
+                "Library/Caches/ms-playwright",
+                "Library/Caches/ms-playwright-go",
+                ".cache/puppeteer",
+                "Library/Caches/Google/Chrome-headless",
+                "Library/Caches/electron",
+            ],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "brew-cache",
+            name: "Homebrew Download Cache",
+            category: "Brew",
+            detail: "Downloaded formula & cask bottles (~/Library/Caches/Homebrew)",
+            relativePaths: ["Library/Caches/Homebrew"],
+            dynamicMatchers: [],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+        Rule(
+            id: "app-updaters-logs",
+            name: "App Updaters & User Logs",
+            category: "macOS",
+            detail: "Cached installer zips (*-updater, *.ShipIt) & ~/Library/Logs",
+            relativePaths: ["Library/Logs"],
+            dynamicMatchers: [
+                ("Library/Caches", nil, "-updater"),
+                ("Library/Caches", nil, ".ShipIt"),
+            ],
+            trashContentsOnly: true,
+            defaultSelected: true
+        ),
+    ]
+
+    public static func scan(
+        homeURL: URL,
+        previousSelection: [String: Bool] = [:]
+    ) -> [NonCriticalCacheItem] {
+        let canonicalHome = homeURL.resolvingSymlinksInPath().path
+        var results: [NonCriticalCacheItem] = []
+
+        for rule in rules {
+            var matchedURLs: [URL] = []
+
+            for rel in rule.relativePaths {
+                let candidate = homeURL.appendingPathComponent(rel, isDirectory: true)
+                if isSafeDirectoryOrFile(candidate, insideHomePath: canonicalHome) {
+                    matchedURLs.append(candidate)
+                }
+            }
+
+            for matcher in rule.dynamicMatchers {
+                let parent = homeURL.appendingPathComponent(matcher.parentRelative, isDirectory: true)
+                if let entries = try? FileManager.default.contentsOfDirectory(
+                    at: parent,
+                    includingPropertiesForKeys: [.isSymbolicLinkKey],
+                    options: []
+                ) {
+                    for entry in entries {
+                        let name = entry.lastPathComponent
+                        if let prefix = matcher.prefix, !name.hasPrefix(prefix) { continue }
+                        if let suffix = matcher.suffix, !name.hasSuffix(suffix) { continue }
+                        if isSafeDirectoryOrFile(entry, insideHomePath: canonicalHome) {
+                            matchedURLs.append(entry)
+                        }
+                    }
+                }
+            }
+
+            // Deduplicate resolved paths
+            var seen = Set<String>()
+            let uniqueURLs = matchedURLs.filter { seen.insert($0.path).inserted }
+            guard !uniqueURLs.isEmpty else { continue }
+
+            let totalBytes = uniqueURLs.reduce(UInt64(0)) { $0 + byteSize(at: $1) }
+            guard totalBytes > 0 else { continue }
+
+            let selected = previousSelection[rule.id] ?? rule.defaultSelected
+            results.append(
+                NonCriticalCacheItem(
+                    id: rule.id,
+                    name: rule.name,
+                    category: rule.category,
+                    detail: rule.detail,
+                    resolvedPaths: uniqueURLs.map(\.path),
+                    trashContentsOnly: rule.trashContentsOnly,
+                    defaultSelected: rule.defaultSelected,
+                    byteSize: totalBytes,
+                    isSelected: selected
+                )
+            )
+        }
+
+        return results.sorted { $0.byteSize > $1.byteSize }
+    }
+
+    public static func moveToTrash(items: [NonCriticalCacheItem], homeURL: URL) -> (trashedCount: Int, reclaimedBytes: UInt64) {
+        let fm = FileManager.default
+        let canonicalHome = homeURL.resolvingSymlinksInPath().path
+        var trashedCount = 0
+        var reclaimedBytes: UInt64 = 0
+
+        for item in items where item.isSelected {
+            for rawPath in item.resolvedPaths {
+                let url = URL(fileURLWithPath: rawPath)
+                guard isSafeDirectoryOrFile(url, insideHomePath: canonicalHome) else { continue }
+
+                if item.trashContentsOnly {
+                    guard let children = try? fm.contentsOfDirectory(
+                        at: url,
+                        includingPropertiesForKeys: [.isSymbolicLinkKey],
+                        options: []
+                    ) else { continue }
+
+                    for child in children {
+                        let childSize = byteSize(at: child)
+                        if (try? fm.trashItem(at: child, resultingItemURL: nil)) != nil {
+                            trashedCount += 1
+                            reclaimedBytes += childSize
+                        }
+                    }
+                } else {
+                    let size = byteSize(at: url)
+                    if (try? fm.trashItem(at: url, resultingItemURL: nil)) != nil {
+                        trashedCount += 1
+                        reclaimedBytes += size
+                    }
+                }
+            }
+        }
+        return (trashedCount, reclaimedBytes)
+    }
+
+    private static func isSafeDirectoryOrFile(_ url: URL, insideHomePath homePath: String) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return false }
+        let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey])
+        if values?.isSymbolicLink == true { return false }
+        let resolved = url.resolvingSymlinksInPath().path
+        return resolved == homePath || resolved.hasPrefix(homePath + "/")
+    }
+
+    public static func byteSize(at url: URL) -> UInt64 {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        guard let rootValues = try? url.resourceValues(forKeys: Set(keys)) else { return 0 }
+        if rootValues.isSymbolicLink == true { return 0 }
+        if rootValues.isRegularFile == true {
+            return UInt64(max(0, rootValues.totalFileAllocatedSize ?? rootValues.fileSize ?? 0))
+        }
+
+        guard let enumerator = fm.enumerator(
+            at: url,
+            includingPropertiesForKeys: keys,
+            options: [.skipsPackageDescendants]
+        ) else {
+            return 0
+        }
+
+        var sum: UInt64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let vals = try? fileURL.resourceValues(forKeys: Set(keys)) else { continue }
+            if vals.isSymbolicLink == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            if vals.isRegularFile == true {
+                sum += UInt64(max(0, vals.totalFileAllocatedSize ?? vals.fileSize ?? 0))
+            }
+        }
+        return sum
+    }
+}
+
 @MainActor
 public final class CleanerModule: ObservableObject, IsleModule {
     public let id = "cleaner"
-    public let title = "Safe App Cleaner"
-    public let summary = "Scans user Library leftovers via Rust and safely moves selected files to Trash"
+    public let title = "Safe Cleaner & Dev Caches"
+    public let summary = "Reclaims non-critical dev caches and scans user Library leftovers safely via Trash"
     public let requiredPermissions: [RequiredPermission] = []
 
+    @Published public var mode: CleanerMode = .nonCriticalCaches
     @Published public private(set) var isRunning = false
     @Published public private(set) var installedApps: [InstalledAppEntry] = []
     @Published public var selectedApp: InstalledAppEntry?
     @Published public private(set) var candidates: [CleanCandidateDTO] = []
     @Published public private(set) var statusMessage: String = ""
 
-    public init() {}
+    @Published public private(set) var cacheItems: [NonCriticalCacheItem] = []
+    @Published public private(set) var isScanningCaches = false
+    @Published public private(set) var cacheStatusMessage: String = ""
+    @Published public private(set) var diskFreeBytes: UInt64 = 0
+    @Published public private(set) var diskTotalBytes: UInt64 = 0
+
+    private let homeURL: URL
+    private var hasScannedCachesOnce = false
+
+    public init(homeURL: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.homeURL = homeURL
+        refreshDiskSpace()
+    }
+
+    public var totalCacheBytes: UInt64 {
+        cacheItems.reduce(0) { $0 + $1.byteSize }
+    }
+
+    public var selectedCacheBytes: UInt64 {
+        cacheItems.filter(\.isSelected).reduce(0) { $0 + $1.byteSize }
+    }
+
+    public var selectedCacheCount: Int {
+        cacheItems.filter(\.isSelected).count
+    }
+
+    public var diskFreePercent: Double {
+        guard diskTotalBytes > 0 else { return 1.0 }
+        return Double(diskFreeBytes) / Double(diskTotalBytes)
+    }
 
     public func start() {
         isRunning = true
         refreshInstalledApps()
+        refreshDiskSpace()
     }
 
     public func stop() {
         isRunning = false
+    }
+
+    public func refreshDiskSpace() {
+        let rootURL = URL(fileURLWithPath: "/")
+        if let vals = try? rootURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]) {
+            if let avail = vals.volumeAvailableCapacityForImportantUsage, avail >= 0 {
+                diskFreeBytes = UInt64(avail)
+            }
+            if let total = vals.volumeTotalCapacity, total >= 0 {
+                diskTotalBytes = UInt64(total)
+            }
+        }
+    }
+
+    public func scanCachesIfNeeded() {
+        guard !hasScannedCachesOnce, !isScanningCaches else { return }
+        scanNonCriticalCaches()
+    }
+
+    public func scanNonCriticalCaches() {
+        guard !isScanningCaches else { return }
+        hasScannedCachesOnce = true
+        isScanningCaches = true
+        cacheStatusMessage = "Scanning non-critical developer & system caches..."
+        let previous = Dictionary(uniqueKeysWithValues: cacheItems.map { ($0.id, $0.isSelected) })
+        let targetHome = homeURL
+
+        Task { @MainActor [weak self] in
+            let scanned = await Task.detached(priority: .userInitiated) {
+                NonCriticalCacheCatalog.scan(homeURL: targetHome, previousSelection: previous)
+            }.value
+            guard let self else { return }
+            self.cacheItems = scanned
+            self.isScanningCaches = false
+            self.refreshDiskSpace()
+            if scanned.isEmpty {
+                self.cacheStatusMessage = "All non-critical caches are already clean."
+            } else {
+                let totalStr = ByteCountFormatter.string(fromByteCount: Int64(self.totalCacheBytes), countStyle: .file)
+                let selStr = ByteCountFormatter.string(fromByteCount: Int64(self.selectedCacheBytes), countStyle: .file)
+                self.cacheStatusMessage = "Found \(totalStr) across \(scanned.count) cache groups (\(selStr) selected)."
+            }
+        }
+    }
+
+    /// Synchronous scan helper for deterministic unit tests.
+    public func scanNonCriticalCachesSync() {
+        hasScannedCachesOnce = true
+        let previous = Dictionary(uniqueKeysWithValues: cacheItems.map { ($0.id, $0.isSelected) })
+        cacheItems = NonCriticalCacheCatalog.scan(homeURL: homeURL, previousSelection: previous)
+        refreshDiskSpace()
+    }
+
+    public func toggleCacheSelection(id: String) {
+        guard let idx = cacheItems.firstIndex(where: { $0.id == id }) else { return }
+        cacheItems[idx].isSelected.toggle()
+    }
+
+    public func applySafeDefaults() {
+        for idx in cacheItems.indices {
+            cacheItems[idx].isSelected = cacheItems[idx].defaultSelected
+        }
+    }
+
+    public func setAllCachesSelected(_ selected: Bool) {
+        for idx in cacheItems.indices {
+            cacheItems[idx].isSelected = selected
+        }
+    }
+
+    public func moveSelectedCachesToTrash() {
+        let selected = cacheItems.filter(\.isSelected)
+        guard !selected.isEmpty, !isScanningCaches else { return }
+        isScanningCaches = true
+        cacheStatusMessage = "Moving selected caches safely to Trash..."
+        let targetHome = homeURL
+        let previous = Dictionary(uniqueKeysWithValues: cacheItems.map { ($0.id, $0.isSelected) })
+
+        Task { @MainActor [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> (Int, UInt64, [NonCriticalCacheItem]) in
+                let result = NonCriticalCacheCatalog.moveToTrash(items: selected, homeURL: targetHome)
+                let refreshed = NonCriticalCacheCatalog.scan(homeURL: targetHome, previousSelection: previous)
+                return (result.trashedCount, result.reclaimedBytes, refreshed)
+            }.value
+            guard let self else { return }
+            self.cacheItems = outcome.2
+            self.isScanningCaches = false
+            self.refreshDiskSpace()
+            let reclaimedStr = ByteCountFormatter.string(fromByteCount: Int64(outcome.1), countStyle: .file)
+            self.cacheStatusMessage = "Moved \(outcome.0) cache item(s) (\(reclaimedStr)) to Trash. Empty Trash to free APFS space."
+        }
+    }
+
+    /// Synchronous cleanup helper for deterministic unit tests.
+    @discardableResult
+    public func moveSelectedCachesToTrashSync() -> (trashedCount: Int, reclaimedBytes: UInt64) {
+        let selected = cacheItems.filter(\.isSelected)
+        let result = NonCriticalCacheCatalog.moveToTrash(items: selected, homeURL: homeURL)
+        scanNonCriticalCachesSync()
+        return result
     }
 
     public func refreshInstalledApps() {
