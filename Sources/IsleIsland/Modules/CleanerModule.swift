@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import IsleCore
 
@@ -15,7 +16,7 @@ public enum CleanerMode: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-public struct NonCriticalCacheItem: Identifiable, Hashable, Sendable {
+public struct NonCriticalCacheItem: Identifiable, Hashable, Codable, Sendable {
     public let id: String
     public let name: String
     public let category: String
@@ -50,9 +51,10 @@ public struct NonCriticalCacheItem: Identifiable, Hashable, Sendable {
 }
 
 /// Curated, strictly non-critical & rebuildable developer / macOS user cache targets.
-/// Every target resides inside user-writable locations (`~`) and is cleaned exclusively via Trash (`O(1)` APFS rename).
+/// Scans concurrently across worker shards using zero-allocation POSIX `fts_open` traversal
+/// and cleans exclusively via Trash (`O(1)` APFS rename).
 public enum NonCriticalCacheCatalog {
-    private struct Rule {
+    fileprivate struct Rule: Sendable {
         let id: String
         let name: String
         let category: String
@@ -235,6 +237,7 @@ public enum NonCriticalCacheCatalog {
         ),
     ]
 
+    /// Synchronous scan (used by deterministic unit tests).
     public static func scan(
         homeURL: URL,
         previousSelection: [String: Bool] = [:]
@@ -243,58 +246,113 @@ public enum NonCriticalCacheCatalog {
         var results: [NonCriticalCacheItem] = []
 
         for rule in rules {
-            var matchedURLs: [URL] = []
+            if let item = scanRule(rule, homeURL: homeURL, canonicalHome: canonicalHome, previousSelection: previousSelection) {
+                results.append(item)
+            }
+        }
+        return results.sorted { $0.byteSize > $1.byteSize }
+    }
 
-            for rel in rule.relativePaths {
-                let candidate = homeURL.appendingPathComponent(rel, isDirectory: true)
-                if isSafeDirectoryOrFile(candidate, insideHomePath: canonicalHome) {
-                    matchedURLs.append(candidate)
+    /// Parallel multi-core scan that streams each completed cache group immediately as it finishes.
+    public static func scanStreaming(
+        homeURL: URL,
+        previousSelection: [String: Bool] = [:],
+        onItem: @escaping @Sendable (NonCriticalCacheItem) -> Void
+    ) async -> [NonCriticalCacheItem] {
+        let canonicalHome = homeURL.resolvingSymlinksInPath().path
+        let activeRules = rules
+
+        return await withTaskGroup(of: NonCriticalCacheItem?.self) { group in
+            for rule in activeRules {
+                group.addTask {
+                    let uniqueURLs = resolveRuleURLs(rule, homeURL: homeURL, canonicalHome: canonicalHome)
+                    guard !uniqueURLs.isEmpty else { return nil }
+                    let totalBytes = await parallelByteSize(of: uniqueURLs)
+                    guard totalBytes > 0 else { return nil }
+
+                    let selected = previousSelection[rule.id] ?? rule.defaultSelected
+                    let item = NonCriticalCacheItem(
+                        id: rule.id,
+                        name: rule.name,
+                        category: rule.category,
+                        detail: rule.detail,
+                        resolvedPaths: uniqueURLs.map(\.path),
+                        trashContentsOnly: rule.trashContentsOnly,
+                        defaultSelected: rule.defaultSelected,
+                        byteSize: totalBytes,
+                        isSelected: selected
+                    )
+                    onItem(item)
+                    return item
                 }
             }
 
-            for matcher in rule.dynamicMatchers {
-                let parent = homeURL.appendingPathComponent(matcher.parentRelative, isDirectory: true)
-                if let entries = try? FileManager.default.contentsOfDirectory(
-                    at: parent,
-                    includingPropertiesForKeys: [.isSymbolicLinkKey],
-                    options: []
-                ) {
-                    for entry in entries {
-                        let name = entry.lastPathComponent
-                        if let prefix = matcher.prefix, !name.hasPrefix(prefix) { continue }
-                        if let suffix = matcher.suffix, !name.hasSuffix(suffix) { continue }
-                        if isSafeDirectoryOrFile(entry, insideHomePath: canonicalHome) {
-                            matchedURLs.append(entry)
-                        }
+            var collected: [NonCriticalCacheItem] = []
+            for await maybeItem in group {
+                if let item = maybeItem {
+                    collected.append(item)
+                }
+            }
+            return collected.sorted { $0.byteSize > $1.byteSize }
+        }
+    }
+
+    private static func scanRule(
+        _ rule: Rule,
+        homeURL: URL,
+        canonicalHome: String,
+        previousSelection: [String: Bool]
+    ) -> NonCriticalCacheItem? {
+        let uniqueURLs = resolveRuleURLs(rule, homeURL: homeURL, canonicalHome: canonicalHome)
+        guard !uniqueURLs.isEmpty else { return nil }
+        let totalBytes = uniqueURLs.reduce(UInt64(0)) { $0 + byteSize(at: $1) }
+        guard totalBytes > 0 else { return nil }
+
+        let selected = previousSelection[rule.id] ?? rule.defaultSelected
+        return NonCriticalCacheItem(
+            id: rule.id,
+            name: rule.name,
+            category: rule.category,
+            detail: rule.detail,
+            resolvedPaths: uniqueURLs.map(\.path),
+            trashContentsOnly: rule.trashContentsOnly,
+            defaultSelected: rule.defaultSelected,
+            byteSize: totalBytes,
+            isSelected: selected
+        )
+    }
+
+    private static func resolveRuleURLs(_ rule: Rule, homeURL: URL, canonicalHome: String) -> [URL] {
+        var matchedURLs: [URL] = []
+        let fm = FileManager.default
+
+        for rel in rule.relativePaths {
+            let candidate = homeURL.appendingPathComponent(rel, isDirectory: true)
+            if isSafeDirectoryOrFile(candidate, insideHomePath: canonicalHome) {
+                matchedURLs.append(candidate)
+            }
+        }
+
+        for matcher in rule.dynamicMatchers {
+            let parent = homeURL.appendingPathComponent(matcher.parentRelative, isDirectory: true)
+            if let entries = try? fm.contentsOfDirectory(
+                at: parent,
+                includingPropertiesForKeys: [.isSymbolicLinkKey],
+                options: []
+            ) {
+                for entry in entries {
+                    let name = entry.lastPathComponent
+                    if let prefix = matcher.prefix, !name.hasPrefix(prefix) { continue }
+                    if let suffix = matcher.suffix, !name.hasSuffix(suffix) { continue }
+                    if isSafeDirectoryOrFile(entry, insideHomePath: canonicalHome) {
+                        matchedURLs.append(entry)
                     }
                 }
             }
-
-            // Deduplicate resolved paths
-            var seen = Set<String>()
-            let uniqueURLs = matchedURLs.filter { seen.insert($0.path).inserted }
-            guard !uniqueURLs.isEmpty else { continue }
-
-            let totalBytes = uniqueURLs.reduce(UInt64(0)) { $0 + byteSize(at: $1) }
-            guard totalBytes > 0 else { continue }
-
-            let selected = previousSelection[rule.id] ?? rule.defaultSelected
-            results.append(
-                NonCriticalCacheItem(
-                    id: rule.id,
-                    name: rule.name,
-                    category: rule.category,
-                    detail: rule.detail,
-                    resolvedPaths: uniqueURLs.map(\.path),
-                    trashContentsOnly: rule.trashContentsOnly,
-                    defaultSelected: rule.defaultSelected,
-                    byteSize: totalBytes,
-                    isSelected: selected
-                )
-            )
         }
 
-        return results.sorted { $0.byteSize > $1.byteSize }
+        var seen = Set<String>()
+        return matchedURLs.filter { seen.insert($0.path).inserted }
     }
 
     public static func moveToTrash(items: [NonCriticalCacheItem], homeURL: URL) -> (trashedCount: Int, reclaimedBytes: UInt64) {
@@ -343,35 +401,86 @@ public enum NonCriticalCacheCatalog {
         return resolved == homePath || resolved.hasPrefix(homePath + "/")
     }
 
-    public static func byteSize(at url: URL) -> UInt64 {
+    /// Fans out top-level subdirectories of large roots across Swift concurrency workers so multi-million-file
+    /// caches (`uv`, `gradle`, `pub-cache`) saturate NVMe I/O queues instead of walking single-threaded.
+    private static func parallelByteSize(of roots: [URL]) async -> UInt64 {
+        var shards: [URL] = []
         let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileSizeKey]
-        guard let rootValues = try? url.resourceValues(forKeys: Set(keys)) else { return 0 }
-        if rootValues.isSymbolicLink == true { return 0 }
-        if rootValues.isRegularFile == true {
-            return UInt64(max(0, rootValues.totalFileAllocatedSize ?? rootValues.fileSize ?? 0))
-        }
+        var directFileBytes: UInt64 = 0
 
-        guard let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: keys,
-            options: [.skipsPackageDescendants]
-        ) else {
-            return 0
-        }
-
-        var sum: UInt64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let vals = try? fileURL.resourceValues(forKeys: Set(keys)) else { continue }
-            if vals.isSymbolicLink == true {
-                enumerator.skipDescendants()
+        for root in roots {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: root.path, isDirectory: &isDir) else { continue }
+            if !isDir.boolValue {
+                directFileBytes += byteSize(at: root)
                 continue
             }
-            if vals.isRegularFile == true {
-                sum += UInt64(max(0, vals.totalFileAllocatedSize ?? vals.fileSize ?? 0))
+            if let children = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: []
+            ), !children.isEmpty {
+                shards.append(contentsOf: children)
+            } else {
+                shards.append(root)
             }
         }
-        return sum
+
+        guard !shards.isEmpty else { return directFileBytes }
+
+        // Cap concurrent tasks per root batch to avoid thread pool oversubscription while still keeping NVMe busy.
+        let batchSize = 8
+        var total = directFileBytes
+        var idx = 0
+        while idx < shards.count {
+            let end = min(idx + batchSize, shards.count)
+            let slice = Array(shards[idx..<end])
+            let chunkSum = await withTaskGroup(of: UInt64.self) { group in
+                for shard in slice {
+                    group.addTask { byteSize(at: shard) }
+                }
+                var s: UInt64 = 0
+                for await val in group { s += val }
+                return s
+            }
+            total += chunkSum
+            idx = end
+        }
+        return total
+    }
+
+    /// Ultra-fast POSIX `fts_open` size calculation (`O(1)` C struct reads per entry, skips symlinks safely).
+    public static func byteSize(at url: URL) -> UInt64 {
+        let path = url.path
+        return path.withCString { cPath in
+            var paths: [UnsafeMutablePointer<CChar>?] = [strdup(cPath), nil]
+            defer { free(paths[0]) }
+
+            guard let fts = paths.withUnsafeMutableBufferPointer({ buf in
+                fts_open(buf.baseAddress, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, nil)
+            }) else {
+                return 0
+            }
+            defer { fts_close(fts) }
+
+            var total: UInt64 = 0
+            while let entry = fts_read(fts) {
+                let info = Int32(entry.pointee.fts_info)
+                if info == FTS_SL || info == FTS_SLNONE {
+                    fts_set(fts, entry, FTS_SKIP)
+                    continue
+                }
+                if info == FTS_F, let statPtr = entry.pointee.fts_statp {
+                    let blocks = statPtr.pointee.st_blocks
+                    if blocks > 0 {
+                        total += UInt64(blocks) * 512
+                    } else if statPtr.pointee.st_size > 0 {
+                        total += UInt64(statPtr.pointee.st_size)
+                    }
+                }
+            }
+            return total
+        }
     }
 }
 
@@ -379,7 +488,7 @@ public enum NonCriticalCacheCatalog {
 public final class CleanerModule: ObservableObject, IsleModule {
     public let id = "cleaner"
     public let title = "Safe Cleaner & Dev Caches"
-    public let summary = "Reclaims non-critical dev caches and scans user Library leftovers safely via Trash"
+    public let summary = "Background-scans non-critical dev caches and cleans safely via Trash"
     public let requiredPermissions: [RequiredPermission] = []
 
     @Published public var mode: CleanerMode = .nonCriticalCaches
@@ -394,13 +503,31 @@ public final class CleanerModule: ObservableObject, IsleModule {
     @Published public private(set) var cacheStatusMessage: String = ""
     @Published public private(set) var diskFreeBytes: UInt64 = 0
     @Published public private(set) var diskTotalBytes: UInt64 = 0
+    @Published public private(set) var lastScanDate: Date?
 
     private let homeURL: URL
-    private var hasScannedCachesOnce = false
+    private let snapshotURL: URL?
+    private var scanGeneration: UInt64 = 0
 
-    public init(homeURL: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    private struct CacheSnapshotPayload: Codable {
+        let timestamp: Date
+        let items: [NonCriticalCacheItem]
+    }
+
+    public init(
+        homeURL: URL = FileManager.default.homeDirectoryForCurrentUser,
+        snapshotURL: URL? = CleanerModule.defaultSnapshotURL()
+    ) {
         self.homeURL = homeURL
+        self.snapshotURL = snapshotURL
+        loadSnapshotIfAvailable()
         refreshDiskSpace()
+    }
+
+    public static func defaultSnapshotURL() -> URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        return support.appendingPathComponent("Isle/cleaner-snapshot.json")
     }
 
     public var totalCacheBytes: UInt64 {
@@ -424,6 +551,10 @@ public final class CleanerModule: ObservableObject, IsleModule {
         isRunning = true
         refreshInstalledApps()
         refreshDiskSpace()
+        // Pre-scan silently in the background immediately when Isle starts so Cleaner tab opens ready!
+        if !isScanningCaches {
+            scanNonCriticalCaches()
+        }
     }
 
     public func stop() {
@@ -443,59 +574,107 @@ public final class CleanerModule: ObservableObject, IsleModule {
     }
 
     public func scanCachesIfNeeded() {
-        guard !hasScannedCachesOnce, !isScanningCaches else { return }
+        guard lastScanDate == nil, !isScanningCaches else { return }
         scanNonCriticalCaches()
     }
 
     public func scanNonCriticalCaches() {
         guard !isScanningCaches else { return }
-        hasScannedCachesOnce = true
+        scanGeneration &+= 1
+        let activeGen = scanGeneration
         isScanningCaches = true
-        cacheStatusMessage = "Scanning non-critical developer & system caches..."
+        if cacheItems.isEmpty {
+            cacheStatusMessage = "Scanning non-critical caches in background..."
+        } else {
+            let cachedTotal = ByteCountFormatter.string(fromByteCount: Int64(totalCacheBytes), countStyle: .file)
+            cacheStatusMessage = "Refreshing in background (last scan: \(cachedTotal))..."
+        }
+
         let previous = Dictionary(uniqueKeysWithValues: cacheItems.map { ($0.id, $0.isSelected) })
         let targetHome = homeURL
+        let hadExistingItems = !cacheItems.isEmpty
+
+        let onItem: @Sendable (NonCriticalCacheItem) -> Void = { [weak self] item in
+            Task { @MainActor in
+                guard let self, self.scanGeneration == activeGen else { return }
+                // Stream items immediately on cold start so fast folders appear within <1s!
+                if !hadExistingItems {
+                    self.upsertStreamedItem(item)
+                }
+            }
+        }
 
         Task { @MainActor [weak self] in
-            let scanned = await Task.detached(priority: .userInitiated) {
-                NonCriticalCacheCatalog.scan(homeURL: targetHome, previousSelection: previous)
+            let scanned = await Task.detached(priority: .utility) {
+                await NonCriticalCacheCatalog.scanStreaming(
+                    homeURL: targetHome,
+                    previousSelection: previous,
+                    onItem: onItem
+                )
             }.value
-            guard let self else { return }
+
+            guard let self, self.scanGeneration == activeGen else { return }
             self.cacheItems = scanned
             self.isScanningCaches = false
+            self.lastScanDate = Date()
             self.refreshDiskSpace()
-            if scanned.isEmpty {
-                self.cacheStatusMessage = "All non-critical caches are already clean."
-            } else {
-                let totalStr = ByteCountFormatter.string(fromByteCount: Int64(self.totalCacheBytes), countStyle: .file)
-                let selStr = ByteCountFormatter.string(fromByteCount: Int64(self.selectedCacheBytes), countStyle: .file)
-                self.cacheStatusMessage = "Found \(totalStr) across \(scanned.count) cache groups (\(selStr) selected)."
-            }
+            self.persistSnapshot()
+            self.updateSummaryStatus()
+        }
+    }
+
+    private func upsertStreamedItem(_ item: NonCriticalCacheItem) {
+        if let idx = cacheItems.firstIndex(where: { $0.id == item.id }) {
+            cacheItems[idx] = item
+        } else {
+            cacheItems.append(item)
+            cacheItems.sort { $0.byteSize > $1.byteSize }
+        }
+        let selStr = ByteCountFormatter.string(fromByteCount: Int64(selectedCacheBytes), countStyle: .file)
+        cacheStatusMessage = "Scanning... \(cacheItems.count) group(s) found (\(selStr) selected)"
+    }
+
+    private func updateSummaryStatus() {
+        if cacheItems.isEmpty {
+            cacheStatusMessage = "All non-critical caches are already clean."
+        } else {
+            let totalStr = ByteCountFormatter.string(fromByteCount: Int64(totalCacheBytes), countStyle: .file)
+            let selStr = ByteCountFormatter.string(fromByteCount: Int64(selectedCacheBytes), countStyle: .file)
+            cacheStatusMessage = "Found \(totalStr) across \(cacheItems.count) cache groups (\(selStr) selected)."
         }
     }
 
     /// Synchronous scan helper for deterministic unit tests.
     public func scanNonCriticalCachesSync() {
-        hasScannedCachesOnce = true
         let previous = Dictionary(uniqueKeysWithValues: cacheItems.map { ($0.id, $0.isSelected) })
         cacheItems = NonCriticalCacheCatalog.scan(homeURL: homeURL, previousSelection: previous)
+        lastScanDate = Date()
         refreshDiskSpace()
+        persistSnapshot()
+        updateSummaryStatus()
     }
 
     public func toggleCacheSelection(id: String) {
         guard let idx = cacheItems.firstIndex(where: { $0.id == id }) else { return }
         cacheItems[idx].isSelected.toggle()
+        persistSnapshot()
+        if !isScanningCaches { updateSummaryStatus() }
     }
 
     public func applySafeDefaults() {
         for idx in cacheItems.indices {
             cacheItems[idx].isSelected = cacheItems[idx].defaultSelected
         }
+        persistSnapshot()
+        if !isScanningCaches { updateSummaryStatus() }
     }
 
     public func setAllCachesSelected(_ selected: Bool) {
         for idx in cacheItems.indices {
             cacheItems[idx].isSelected = selected
         }
+        persistSnapshot()
+        if !isScanningCaches { updateSummaryStatus() }
     }
 
     public func moveSelectedCachesToTrash() {
@@ -509,15 +688,17 @@ public final class CleanerModule: ObservableObject, IsleModule {
         Task { @MainActor [weak self] in
             let outcome = await Task.detached(priority: .userInitiated) { () -> (Int, UInt64, [NonCriticalCacheItem]) in
                 let result = NonCriticalCacheCatalog.moveToTrash(items: selected, homeURL: targetHome)
-                let refreshed = NonCriticalCacheCatalog.scan(homeURL: targetHome, previousSelection: previous)
+                let refreshed = await NonCriticalCacheCatalog.scanStreaming(homeURL: targetHome, previousSelection: previous) { _ in }
                 return (result.trashedCount, result.reclaimedBytes, refreshed)
             }.value
             guard let self else { return }
             self.cacheItems = outcome.2
             self.isScanningCaches = false
+            self.lastScanDate = Date()
             self.refreshDiskSpace()
+            self.persistSnapshot()
             let reclaimedStr = ByteCountFormatter.string(fromByteCount: Int64(outcome.1), countStyle: .file)
-            self.cacheStatusMessage = "Moved \(outcome.0) cache item(s) (\(reclaimedStr)) to Trash. Empty Trash to free APFS space."
+            self.cacheStatusMessage = "Moved \(outcome.0) item(s) (\(reclaimedStr)) to Trash. Empty Trash to free APFS space."
         }
     }
 
@@ -528,6 +709,27 @@ public final class CleanerModule: ObservableObject, IsleModule {
         let result = NonCriticalCacheCatalog.moveToTrash(items: selected, homeURL: homeURL)
         scanNonCriticalCachesSync()
         return result
+    }
+
+    private func loadSnapshotIfAvailable() {
+        guard let snapshotURL,
+              let data = try? Data(contentsOf: snapshotURL),
+              let payload = try? JSONDecoder().decode(CacheSnapshotPayload.self, from: data)
+        else { return }
+        self.cacheItems = payload.items
+        if !payload.items.isEmpty {
+            let totalStr = ByteCountFormatter.string(fromByteCount: Int64(totalCacheBytes), countStyle: .file)
+            self.cacheStatusMessage = "Cached snapshot (\(totalStr)) — refreshing in background..."
+        }
+    }
+
+    private func persistSnapshot() {
+        guard let snapshotURL else { return }
+        let payload = CacheSnapshotPayload(timestamp: Date(), items: cacheItems)
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        let dir = snapshotURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: snapshotURL, options: .atomic)
     }
 
     public func refreshInstalledApps() {

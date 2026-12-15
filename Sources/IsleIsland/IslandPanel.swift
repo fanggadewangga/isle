@@ -1619,7 +1619,12 @@ private struct CleanerTabView: View {
 
     @ViewBuilder
     private var nonCriticalCachesContent: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
+            if cleaner.isScanningCaches {
+                ProgressView()
+                    .controlSize(.mini)
+                    .scaleEffect(0.75)
+            }
             Text(cleaner.cacheStatusMessage.isEmpty ? "Non-critical dev & macOS caches (Trash-only)" : cleaner.cacheStatusMessage)
                 .font(IsleFont.caption)
                 .foregroundStyle(IsleTheme.cleanerAccent)

@@ -77,7 +77,8 @@ final class ModulesTests: XCTestCase {
         try Data(repeating: 5, count: 16384).write(to: pubFile)
         try Data("print(\"keep me\")".utf8).write(to: criticalSource)
 
-        let cleaner = CleanerModule(homeURL: fakeHome)
+        let snapshotFile = fakeHome.appendingPathComponent("cleaner-snapshot.json")
+        let cleaner = CleanerModule(homeURL: fakeHome, snapshotURL: snapshotFile)
         cleaner.scanNonCriticalCachesSync()
 
         let ids = Set(cleaner.cacheItems.map(\.id))
@@ -90,6 +91,10 @@ final class ModulesTests: XCTestCase {
         // pub-hosted is unchecked by default so active Flutter projects stay offline-ready
         let pubItem = cleaner.cacheItems.first(where: { $0.id == "pub-hosted" })
         XCTAssertEqual(pubItem?.isSelected, false)
+
+        // Verify instant snapshot reload populates items without re-scanning
+        let reloaded = CleanerModule(homeURL: fakeHome, snapshotURL: snapshotFile)
+        XCTAssertEqual(reloaded.cacheItems.count, cleaner.cacheItems.count)
 
         // Deselect uv-cache explicitly and verify gradle/android/updater get trashed
         cleaner.toggleCacheSelection(id: "uv-cache")
