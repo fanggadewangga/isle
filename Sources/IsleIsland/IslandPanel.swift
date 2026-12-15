@@ -1507,217 +1507,437 @@ private struct CleanerTabView: View {
     }
 
     var body: some View {
-        let totalBytes = cleaner.candidates.reduce(UInt64(0)) { $0 + $1.byteSize }
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Button {
-                    withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
-                        isShowingAppPicker.toggle()
-                        if !isShowingAppPicker {
-                            appFilter = ""
-                            filterFocused = false
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "app.badge.checkmark")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(cleaner.selectedApp == nil ? IsleTheme.textTertiary : IsleTheme.cleanerAccent)
-                        Text(cleaner.selectedApp?.name ?? "Select an app to scan...")
-                            .font(IsleFont.label)
-                            .foregroundStyle(cleaner.selectedApp == nil ? IsleTheme.textSecondary : IsleTheme.textPrimary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: 4)
-                        Image(systemName: isShowingAppPicker ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(IsleTheme.textSecondary)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .isleCard(cornerRadius: 9, liquidGlass: liquidGlass)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+            topModeHeaderRow
 
-                Button {
-                    isShowingAppPicker = false
-                    filterFocused = false
-                    cleaner.scanSelectedApp()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .semibold))
-                        Text("Scan")
-                            .font(IsleFont.labelSemibold)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(cleaner.selectedApp == nil ? IsleTheme.controlSurface : IsleTheme.cleanerAccent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(cleaner.selectedApp == nil)
-
-                if !cleaner.candidates.isEmpty && !isShowingAppPicker {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))
-                        .font(IsleFont.valueMono)
-                        .foregroundStyle(IsleTheme.textPrimary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
-                        .background(IsleTheme.controlSurface, in: Capsule())
-
-                    Button { cleaner.moveAllCandidatesToTrash() } label: {
-                        Text("Trash")
-                            .font(IsleFont.labelSemibold)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(IsleTheme.mediaAccent, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if isShowingAppPicker {
-                VStack(spacing: 6) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(IsleTheme.textTertiary)
-                        TextField("Filter \(cleaner.installedApps.count) installed apps...", text: $appFilter)
-                            .textFieldStyle(.plain)
-                            .font(IsleFont.label)
-                            .foregroundStyle(IsleTheme.textPrimary)
-                            .focused($filterFocused)
-                        if !appFilter.isEmpty {
-                            Button { appFilter = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(IsleTheme.textTertiary)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(IsleTheme.controlSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                    ScrollView {
-                        LazyVGrid(
-                            columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
-                            spacing: 5
-                        ) {
-                            ForEach(filteredApps) { app in
-                                let isSelected = cleaner.selectedApp == app
-                                Button {
-                                    cleaner.selectedApp = app
-                                    appFilter = ""
-                                    filterFocused = false
-                                    withAnimation(.spring(duration: 0.20, bounce: 0.06)) {
-                                        isShowingAppPicker = false
-                                    }
-                                    cleaner.scanSelectedApp()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "app.fill")
-                                            .font(.system(size: 10.5, weight: .semibold))
-                                            .foregroundStyle(isSelected ? .white : IsleTheme.cleanerAccent)
-                                        Text(app.name)
-                                            .font(IsleFont.label)
-                                            .foregroundStyle(isSelected ? .white : IsleTheme.textPrimary)
-                                            .lineLimit(1)
-                                            .truncationMode(.tail)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 6)
-                                    .background(
-                                        isSelected ? IsleTheme.cleanerAccent : IsleTheme.cardSurface,
-                                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .stroke(isSelected ? Color.white.opacity(0.24) : IsleTheme.borderSubtle, lineWidth: 0.8)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                }
-                .padding(8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .isleCard(cornerRadius: 11, liquidGlass: liquidGlass)
+            if cleaner.mode == .nonCriticalCaches {
+                nonCriticalCachesContent
             } else {
-                if !cleaner.statusMessage.isEmpty {
-                    Text(cleaner.statusMessage)
-                        .font(IsleFont.caption)
-                        .foregroundStyle(IsleTheme.cleanerAccent)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                if cleaner.candidates.isEmpty {
-                    VStack(spacing: 4) {
-                        Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(IsleTheme.cleanerAccent)
-                        Text("Safe Rust App Leftover Scanner")
-                            .font(IsleFont.bodyMedium)
-                            .foregroundStyle(IsleTheme.textPrimary)
-                            .lineLimit(1)
-                        Text("Scans ~/Library caches via allowlist and moves items safely to Trash.")
-                            .font(IsleFont.caption)
-                            .foregroundStyle(IsleTheme.textSecondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 5) {
-                            ForEach(cleaner.candidates) { item in
-                                HStack(spacing: 8) {
-                                    Text(item.category)
-                                        .font(IsleFont.micro)
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                        .padding(.horizontal, 6.5)
-                                        .padding(.vertical, 2)
-                                        .background(IsleTheme.cleanerAccent, in: Capsule())
-                                    Text(URL(fileURLWithPath: item.path).lastPathComponent)
-                                        .font(IsleFont.label)
-                                        .foregroundStyle(IsleTheme.textPrimary)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
-                                    Spacer(minLength: 6)
-                                    Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file))
-                                        .font(IsleFont.valueMono)
-                                        .foregroundStyle(IsleTheme.textSecondary)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .isleCard(cornerRadius: 9, liquidGlass: liquidGlass)
-                            }
-                        }
-                    }
-                }
+                appLeftoversContent
             }
+        }
+        .onAppear {
+            cleaner.refreshDiskSpace()
+            cleaner.scanCachesIfNeeded()
         }
         .onChange(of: filterFocused) { _, focused in
             hub.isEditingSearch = focused
         }
         .onDisappear {
             hub.isEditingSearch = false
+        }
+    }
+
+    private var topModeHeaderRow: some View {
+        let freeText = ByteCountFormatter.string(fromByteCount: Int64(cleaner.diskFreeBytes), countStyle: .file)
+        let lowDisk = cleaner.diskFreePercent < 0.15
+
+        return HStack(spacing: 6) {
+            HStack(spacing: 3) {
+                ForEach(CleanerMode.allCases) { mode in
+                    let active = cleaner.mode == mode
+                    Button {
+                        withAnimation(.spring(duration: 0.20, bounce: 0.08)) {
+                            cleaner.mode = mode
+                            isShowingAppPicker = false
+                            filterFocused = false
+                        }
+                        if mode == .nonCriticalCaches {
+                            cleaner.scanCachesIfNeeded()
+                        }
+                    } label: {
+                        Text(mode.rawValue)
+                            .font(active ? IsleFont.labelSemibold : IsleFont.label)
+                            .foregroundStyle(active ? .white : IsleTheme.textSecondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(active ? IsleTheme.cleanerAccent : Color.clear, in: Capsule())
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2.5)
+            .isleCard(cornerRadius: 99, liquidGlass: liquidGlass)
+
+            Spacer(minLength: 4)
+
+            if cleaner.diskFreeBytes > 0 {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(lowDisk ? IsleTheme.systemAccent : IsleTheme.clipboardAccent)
+                        .frame(width: 6, height: 6)
+                    Text("\(freeText) free")
+                        .font(IsleFont.valueMono)
+                        .foregroundStyle(lowDisk ? IsleTheme.systemAccent : IsleTheme.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .isleCard(cornerRadius: 99, liquidGlass: liquidGlass)
+            }
+
+            if cleaner.mode == .nonCriticalCaches {
+                Button { cleaner.scanNonCriticalCaches() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text(cleaner.isScanningCaches ? "Scanning" : "Scan")
+                            .font(IsleFont.labelSemibold)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5.5)
+                    .background(cleaner.isScanningCaches ? IsleTheme.controlSurface : IsleTheme.cleanerAccent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(cleaner.isScanningCaches)
+
+                if cleaner.selectedCacheCount > 0 && cleaner.selectedCacheBytes > 0 {
+                    let selText = ByteCountFormatter.string(fromByteCount: Int64(cleaner.selectedCacheBytes), countStyle: .file)
+                    Button { cleaner.moveSelectedCachesToTrash() } label: {
+                        Text("Trash \(selText)")
+                            .font(IsleFont.labelSemibold)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5.5)
+                            .background(IsleTheme.mediaAccent, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(cleaner.isScanningCaches)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var nonCriticalCachesContent: some View {
+        HStack(spacing: 8) {
+            Text(cleaner.cacheStatusMessage.isEmpty ? "Non-critical dev & macOS caches (Trash-only)" : cleaner.cacheStatusMessage)
+                .font(IsleFont.caption)
+                .foregroundStyle(IsleTheme.cleanerAccent)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 4)
+
+            if !cleaner.cacheItems.isEmpty {
+                Button { cleaner.applySafeDefaults() } label: {
+                    Text("Safe")
+                        .font(IsleFont.micro)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(IsleTheme.controlSurface, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    let allSelected = cleaner.selectedCacheCount == cleaner.cacheItems.count
+                    cleaner.setAllCachesSelected(!allSelected)
+                } label: {
+                    Text(cleaner.selectedCacheCount == cleaner.cacheItems.count ? "None" : "All")
+                        .font(IsleFont.micro)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(IsleTheme.controlSurface, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
+        if cleaner.isScanningCaches && cleaner.cacheItems.isEmpty {
+            VStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Scanning non-critical caches...")
+                    .font(IsleFont.bodyMedium)
+                    .foregroundStyle(IsleTheme.textPrimary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if cleaner.cacheItems.isEmpty {
+            VStack(spacing: 4) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(IsleTheme.clipboardAccent)
+                Text("Non-Critical Caches Look Clean")
+                    .font(IsleFont.bodyMedium)
+                    .foregroundStyle(IsleTheme.textPrimary)
+                    .lineLimit(1)
+                Text("Covers uv, Gradle, Android Studio, Xcode, npm/Yarn, CocoaPods, Dart, Go & logs.")
+                    .font(IsleFont.caption)
+                    .foregroundStyle(IsleTheme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 5) {
+                    ForEach(cleaner.cacheItems) { item in
+                        Button {
+                            cleaner.toggleCacheSelection(id: item.id)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: item.isSelected ? "checkmark.square.fill" : "square")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(item.isSelected ? IsleTheme.cleanerAccent : IsleTheme.textTertiary)
+
+                                Text(item.category)
+                                    .font(IsleFont.micro)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(item.isSelected ? IsleTheme.cleanerAccent : IsleTheme.controlSurface, in: Capsule())
+
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.name)
+                                        .font(IsleFont.labelSemibold)
+                                        .foregroundStyle(IsleTheme.textPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Text(item.detail)
+                                        .font(IsleFont.micro)
+                                        .foregroundStyle(IsleTheme.textTertiary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                }
+
+                                Spacer(minLength: 6)
+
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file))
+                                    .font(IsleFont.valueMono)
+                                    .foregroundStyle(item.isSelected ? IsleTheme.textPrimary : IsleTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
+                            .isleCard(cornerRadius: 9, liquidGlass: liquidGlass)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var appLeftoversContent: some View {
+        let totalBytes = cleaner.candidates.reduce(UInt64(0)) { $0 + $1.byteSize }
+        HStack(spacing: 7) {
+            Button {
+                withAnimation(.spring(duration: 0.22, bounce: 0.08)) {
+                    isShowingAppPicker.toggle()
+                    if !isShowingAppPicker {
+                        appFilter = ""
+                        filterFocused = false
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "app.badge.checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(cleaner.selectedApp == nil ? IsleTheme.textTertiary : IsleTheme.cleanerAccent)
+                    Text(cleaner.selectedApp?.name ?? "Select an app to scan...")
+                        .font(IsleFont.label)
+                        .foregroundStyle(cleaner.selectedApp == nil ? IsleTheme.textSecondary : IsleTheme.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    Image(systemName: isShowingAppPicker ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(IsleTheme.textSecondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .isleCard(cornerRadius: 9, liquidGlass: liquidGlass)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                isShowingAppPicker = false
+                filterFocused = false
+                cleaner.scanSelectedApp()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .semibold))
+                    Text("Scan")
+                        .font(IsleFont.labelSemibold)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(cleaner.selectedApp == nil ? IsleTheme.controlSurface : IsleTheme.cleanerAccent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(cleaner.selectedApp == nil)
+
+            if !cleaner.candidates.isEmpty && !isShowingAppPicker {
+                Text(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file))
+                    .font(IsleFont.valueMono)
+                    .foregroundStyle(IsleTheme.textPrimary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3.5)
+                    .background(IsleTheme.controlSurface, in: Capsule())
+
+                Button { cleaner.moveAllCandidatesToTrash() } label: {
+                    Text("Trash")
+                        .font(IsleFont.labelSemibold)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(IsleTheme.mediaAccent, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
+        if isShowingAppPicker {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(IsleTheme.textTertiary)
+                    TextField("Filter \(cleaner.installedApps.count) installed apps...", text: $appFilter)
+                        .textFieldStyle(.plain)
+                        .font(IsleFont.label)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                        .focused($filterFocused)
+                    if !appFilter.isEmpty {
+                        Button { appFilter = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(IsleTheme.textTertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(IsleTheme.controlSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)],
+                        spacing: 5
+                    ) {
+                        ForEach(filteredApps) { app in
+                            let isSelected = cleaner.selectedApp == app
+                            Button {
+                                cleaner.selectedApp = app
+                                appFilter = ""
+                                filterFocused = false
+                                withAnimation(.spring(duration: 0.20, bounce: 0.06)) {
+                                    isShowingAppPicker = false
+                                }
+                                cleaner.scanSelectedApp()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "app.fill")
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(isSelected ? .white : IsleTheme.cleanerAccent)
+                                    Text(app.name)
+                                        .font(IsleFont.label)
+                                        .foregroundStyle(isSelected ? .white : IsleTheme.textPrimary)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isSelected ? IsleTheme.cleanerAccent : IsleTheme.cardSurface,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(isSelected ? Color.white.opacity(0.24) : IsleTheme.borderSubtle, lineWidth: 0.8)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .isleCard(cornerRadius: 11, liquidGlass: liquidGlass)
+        } else {
+            if !cleaner.statusMessage.isEmpty {
+                Text(cleaner.statusMessage)
+                    .font(IsleFont.caption)
+                    .foregroundStyle(IsleTheme.cleanerAccent)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            if cleaner.candidates.isEmpty {
+                VStack(spacing: 4) {
+                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(IsleTheme.cleanerAccent)
+                    Text("Safe Rust App Leftover Scanner")
+                        .font(IsleFont.bodyMedium)
+                        .foregroundStyle(IsleTheme.textPrimary)
+                        .lineLimit(1)
+                    Text("Scans ~/Library caches via allowlist and moves items safely to Trash.")
+                        .font(IsleFont.caption)
+                        .foregroundStyle(IsleTheme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        ForEach(cleaner.candidates) { item in
+                            HStack(spacing: 8) {
+                                Text(item.category)
+                                    .font(IsleFont.micro)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(IsleTheme.cleanerAccent, in: Capsule())
+                                Text(URL(fileURLWithPath: item.path).lastPathComponent)
+                                    .font(IsleFont.label)
+                                    .foregroundStyle(IsleTheme.textPrimary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 6)
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(item.byteSize), countStyle: .file))
+                                    .font(IsleFont.valueMono)
+                                    .foregroundStyle(IsleTheme.textSecondary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .isleCard(cornerRadius: 9, liquidGlass: liquidGlass)
+                        }
+                    }
+                }
+            }
         }
     }
 }
